@@ -46,6 +46,7 @@ private sealed interface Route {
     data class ScreenshotViewer(val app: CatalogApp, val initialIndex: Int) : Route
     data object Settings : Route
     data object CustomRepos : Route
+    data object Legal : Route
     data class LinkInstalledApp(val app: CatalogApp) : Route
     data class LinkCatalogApp(val installed: InstalledAppInfo) : Route
 }
@@ -137,11 +138,13 @@ private fun InkWellApp() {
             Route.Settings -> SettingsScreen(
                 onBack = ::pop,
                 onOpenCustomRepos = { backStack.add(Route.CustomRepos) },
+                onOpenLegal = { backStack.add(Route.Legal) },
             )
             Route.CustomRepos -> CustomReposScreen(
                 onBack = ::pop,
                 onOpenApp = { backStack.add(Route.AppDetail(it.appKey)) },
             )
+            Route.Legal -> LegalScreen(onBack = ::pop)
             is Route.LinkInstalledApp -> LinkInstalledAppScreen(
                 app = top.app,
                 onBack = ::pop,

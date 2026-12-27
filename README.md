@@ -31,9 +31,13 @@ Captured directly on a Mudita Kompakt (480×800 E Ink):
 
 See [`catalog/README.md`](./catalog/README.md). Adding an app requires only editing [`catalog/extra-apps.json`](./catalog/extra-apps.json) on `main`; `.github/workflows/sync-catalog.yml` automatically resolves GitHub/F-Droid/Codeberg releases and republishes `index.json` to the `catalog` branch.
 
-## Privacy & Permissions
+## Privacy, Terms & License
 
-InkWell collects no telemetry, requires no login, and talks only to public sources (`raw.githubusercontent.com`, `forum.mudita.com`, `api.github.com`, `f-droid.org`, `codeberg.org`). An optional personal GitHub API token can be entered in Settings to raise GitHub's API limit from 60 to 5,000 req/hr and stays strictly on-device.
+InkWell is an independent, unofficial open-source project and is **not affiliated with or endorsed by Mudita Sp. z o.o.** It does not host, audit, or endorse third-party APKs—downloads come directly from upstream sources at your own risk.
+
+- **[Privacy Policy](./PRIVACY.md)** — Zero accounts, zero telemetry/analytics, strictly on-device storage (`android:allowBackup="false"`), direct third-party connections only.
+- **[Terms of Use & Disclaimer](./TERMS.md)** — Third-party software disclaimer, AS-IS / no warranty notice, and catalog listing removal/takedown requests.
+- **[MIT License](./LICENSE)** — Applies to InkWell's source code (third-party apps and catalog media remain the property of their respective authors).
 
 | Permission | Why it is needed |
 |---|---|

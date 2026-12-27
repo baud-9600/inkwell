@@ -44,6 +44,7 @@ import com.mudita.mmd.components.text_field.TextFieldMMD
 fun SettingsScreen(
     onBack: () -> Unit,
     onOpenCustomRepos: () -> Unit,
+    onOpenLegal: () -> Unit,
 ) {
     val context = LocalContext.current
     val settings = Repo.settings
@@ -200,6 +201,16 @@ fun SettingsScreen(
                 DottedDivider(Modifier.padding(start = 16.dp))
             }
 
+            item(key = "legal") {
+                SettingsActionRow(
+                    title = "Privacy & terms",
+                    subtitle = "No telemetry · Third-party disclaimer · MIT License",
+                    showChevron = true,
+                    onClick = onOpenLegal,
+                )
+                DottedDivider(Modifier.padding(start = 16.dp))
+            }
+
             item(key = "about") {
                 Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 16.dp, bottom = 24.dp)) {
                     CardMMD(
@@ -208,12 +219,12 @@ fun SettingsScreen(
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             TextMMD(
-                                text = "About & privacy",
+                                text = "About InkWell",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                             )
                             TextMMD(
-                                text = "InkWell v${BuildConfig.VERSION_NAME} · No account, no analytics, and no Google Play Services. Syncs from the open GitHub catalog mirror (daily Mudita Forum mirror + curated apps) with direct forum fallback, and installs APKs straight from GitHub, F-Droid, Codeberg, and direct links.",
+                                text = "InkWell v${BuildConfig.VERSION_NAME} · MIT License. Unofficial, account-free community app catalog and updater for Mudita Kompakt. Not affiliated with or endorsed by Mudita Sp. z o.o.",
                                 style = MaterialTheme.typography.bodySmall,
                                 lineHeight = 20.sp,
                             )
@@ -573,5 +584,92 @@ fun LinkInstalledAppScreen(
                 }
             }
         }
+    }
+}
+
+private const val PRIVACY_URL = "https://github.com/kongeskog/inkwell/blob/main/PRIVACY.md"
+private const val TERMS_URL = "https://github.com/kongeskog/inkwell/blob/main/TERMS.md"
+
+@Composable
+fun LegalScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    Column(Modifier.fillMaxSize()) {
+        InkAppBar(title = "Privacy & terms", onBack = onBack)
+        SolidDivider(thickness = 2.dp)
+
+        ScrollList(Modifier.weight(1f)) {
+            item(key = "unofficial") {
+                LegalSection(
+                    title = "Unofficial & independent",
+                    body = "InkWell is an independent open-source project by Konge Skog (MIT License). It is not affiliated with, endorsed by, or sponsored by Mudita Sp. z o.o., GitHub, F-Droid, Codeberg, or any listed app developer.",
+                )
+                DottedDivider(Modifier.padding(start = 16.dp))
+            }
+
+            item(key = "privacy") {
+                LegalSection(
+                    title = "Privacy policy",
+                    body = "InkWell collects no personal data, has no accounts, no analytics, no ads, and no developer server. Preferences, caches, installed-app SHA-256 hashes, and any optional GitHub token stay strictly on-device (cloud backup is disabled). Clear app storage or uninstall to delete all local data.\n\nWhen browsing or downloading, your device connects directly to public third-party hosts (GitHub, Mudita Forum, F-Droid, Codeberg, or upstream APK URLs) under their own privacy policies. Your optional GitHub token is sent only to api.github.com and stripped on cross-host redirects.",
+                )
+                DottedDivider(Modifier.padding(start = 16.dp))
+            }
+
+            item(key = "terms") {
+                LegalSection(
+                    title = "Third-party apps & disclaimer",
+                    body = "InkWell is a catalog and installer client only—it does not host, audit, sign, or endorse third-party APKs. SHA-256 checks and permission previews are informational aids, not security guarantees. Installing apps or enabling Automatic updates (off by default) is at your own risk.\n\nInkWell and its catalog are provided \"AS IS\", without warranty of any kind, and the author is not liable for damages, data loss, or device issues from using InkWell or third-party software.",
+                )
+                DottedDivider(Modifier.padding(start = 16.dp))
+            }
+
+            item(key = "removal") {
+                LegalSection(
+                    title = "Listing removal & full docs",
+                    body = "App names, icons, screenshots, and binaries belong to their respective owners. Authors or rights holders can request listing updates or removal anytime via GitHub Issues (kongeskog/inkwell).",
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButtonMMD(
+                        onClick = { Installer.openExternalUrl(context, PRIVACY_URL) },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        border = BorderStroke(2.dp, Color.Black),
+                    ) {
+                        TextMMD("Open full Privacy Policy", style = MaterialTheme.typography.labelLarge)
+                    }
+                    OutlinedButtonMMD(
+                        onClick = { Installer.openExternalUrl(context, TERMS_URL) },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        border = BorderStroke(2.dp, Color.Black),
+                    ) {
+                        TextMMD("Open full Terms of Use", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LegalSection(title: String, body: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        TextMMD(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+        )
+        TextMMD(
+            text = body,
+            style = MaterialTheme.typography.bodySmall,
+            lineHeight = 20.sp,
+        )
     }
 }
