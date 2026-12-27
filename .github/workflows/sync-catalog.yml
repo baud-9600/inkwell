@@ -54,7 +54,7 @@ jobs:
       - name: Publish index to catalog branch
         run: |
           CHANGED=$(python3 -c 'import json; print("true" if json.load(open("dist_catalog/summary.json")).get("apps_changed", True) else "false")')
-          STATS=$(python3 -c 'import json; s=json.load(open("dist_catalog/summary.json"))["stats"]; print(f"{s[\"total_apps\"]} apps ({s[\"forum_apps\"]} forum, {s[\"curated_apps\"]} curated)")')
+          STATS=$(python3 -c 'import json; s=json.load(open("dist_catalog/summary.json"))["stats"]; print("{total_apps} apps ({forum_apps} forum, {curated_apps} curated)".format(**s))')
           echo "Catalog stats: $STATS (changed=$CHANGED)"
 
           if [ "$CHANGED" = "false" ] && git rev-parse --verify refs/remotes/origin/catalog >/dev/null 2>&1; then
