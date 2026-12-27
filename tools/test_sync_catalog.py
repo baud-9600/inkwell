@@ -25,6 +25,8 @@ class SyncCatalogTest(unittest.TestCase):
                         "posts_count": 20,
                         "like_count": 30,
                         "created_at": "2026-09-01T00:00:00Z",
+                        "last_posted_at": "2026-12-26T19:37:30Z",
+                        "bumped_at": "2026-12-26T19:37:30Z",
                         "apk_app_name": "Calm QR",
                         "apk_app_category": "utilities",
                         "apk_community_average": 4.9,
@@ -109,6 +111,7 @@ class SyncCatalogTest(unittest.TestCase):
         calm = next(a for a in forum_apps if a["topicId"] == 1001)
         self.assertEqual(calm["appKey"], "forum:1001")
         self.assertEqual(calm["apkChecksum"], "a" * 64)
+        self.assertEqual(calm["updatedAt"], "2026-12-26T19:37:30Z")
         broken = next(a for a in forum_apps if a["topicId"] == 1002)
         self.assertIsNone(broken["apkChecksum"])
 
