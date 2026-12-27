@@ -23,22 +23,20 @@ android {
     val keystore = Properties().apply {
         rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
     }
-    signingConfigs {
-        create("local") {
-            if (keystore.isEmpty) {
-                initWith(getByName("debug"))
-            } else {
-                storeFile = rootProject.file(keystore.getProperty("storeFile"))
-                storePassword = keystore.getProperty("storePassword")
-                keyAlias = keystore.getProperty("keyAlias")
-                keyPassword = keystore.getProperty("keyPassword")
-            }
+    val activeSigning = if (keystore.isEmpty) {
+        signingConfigs.getByName("debug")
+    } else {
+        signingConfigs.create("local") {
+            storeFile = rootProject.file(keystore.getProperty("storeFile"))
+            storePassword = keystore.getProperty("storePassword")
+            keyAlias = keystore.getProperty("keyAlias")
+            keyPassword = keystore.getProperty("keyPassword")
         }
     }
 
     buildTypes {
         // Same signing config for debug and release so builds install over each other cleanly.
-        debug { signingConfig = signingConfigs.getByName("local") }
+        debug { signingConfig = activeSigning }
         release {
             // R8 is required for crisp, responsive Compose performance on the Kompakt.
             isMinifyEnabled = true
@@ -47,7 +45,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.getByName("local")
+            signingConfig = activeSigning
         }
     }
 
