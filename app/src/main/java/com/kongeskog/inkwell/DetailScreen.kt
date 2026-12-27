@@ -8,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,8 +43,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -218,7 +221,7 @@ fun DetailScreen(
                             }
                             val showRating = !app.isCustom && (!app.isCurated || app.effectiveRating != null || app.communityCount > 0)
                             if (showRating) {
-                                val avg = app.effectiveRating
+                                val avg = app.effectiveRating?.takeIf { it > 0.0 || app.communityCount > 0 }
                                 val stars = avg?.let { formatStars(kotlin.math.round(it).toInt()) }.orEmpty()
                                 val avgText = avg?.let { String.format(Locale.US, "%.1f", it) } ?: "–"
                                 val countLabel = if (app.communityCount == 1) "1 rating" else "${app.communityCount} ratings"
@@ -467,7 +470,16 @@ private fun ActionBlock(
             return
         }
         is InstallState.Installing -> {
-            TextMMD("Confirm installation on system prompt…", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextMMD("Confirm installation on system prompt…", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                OutlinedButtonMMD(
+                    onClick = { Installer.cancelActive() },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    border = BorderStroke(2.dp, Color.Black),
+                ) {
+                    TextMMD("Cancel", style = MaterialTheme.typography.labelLarge)
+                }
+            }
             return
         }
         is InstallState.Failed -> {
@@ -629,6 +641,13 @@ private fun InlineScreenshotPager(
     val url = urls[index]
     val bmp by rememberEinkBitmap(url, ImageKind.SCREENSHOT)
     val frameShape = RoundedCornerShape(10.dp)
+    val swipeThresholdPx = with(LocalDensity.current) { 40.dp.toPx() }
+
+    // Prefetch adjacent screenshots so left/right swipes render immediately.
+    LaunchedEffect(urls, index) {
+        urls.getOrNull(index + 1)?.let { ImageCache.load(it, ImageKind.SCREENSHOT) }
+        urls.getOrNull(index - 1)?.let { ImageCache.load(it, ImageKind.SCREENSHOT) }
+    }
 
     Column(
         modifier = Modifier
@@ -643,7 +662,33 @@ private fun InlineScreenshotPager(
                 .clip(frameShape)
                 .background(Color.White)
                 .border(2.dp, Color.Black, frameShape)
-                .clickable(onClick = onExpand),
+                .clickable(onClick = onExpand)
+                .then(
+                    if (urls.size > 1) {
+                        Modifier.pointerInput(urls, index) {
+                            var dragDelta = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { dragDelta = 0f },
+                                onDragCancel = { dragDelta = 0f },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragDelta += dragAmount
+                                },
+                                onDragEnd = {
+                                    when {
+                                        dragDelta < -swipeThresholdPx && index < urls.lastIndex ->
+                                            onIndexChange(index + 1)
+                                        dragDelta > swipeThresholdPx && index > 0 ->
+                                            onIndexChange(index - 1)
+                                    }
+                                    dragDelta = 0f
+                                },
+                            )
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             val loaded = bmp

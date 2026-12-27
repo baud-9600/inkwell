@@ -16,6 +16,8 @@ import kotlinx.coroutines.withContext
  */
 object Repo {
     private const val STALE_CATALOG_MS = 12L * 60L * 60L * 1000L
+    private const val AUTO_UPDATE_INTERVAL_MS = 12L * 60L * 60L * 1000L
+    const val SELF_APP_KEY = "self:inkwell"
     private const val SELF_GITHUB_OWNER = "kongeskog"
     private const val SELF_GITHUB_REPO = "inkwell"
 
@@ -24,6 +26,7 @@ object Repo {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var forumCatalog: List<CatalogApp> = emptyList()
+    private var autoUpdating = false
 
     var catalog by mutableStateOf<List<CatalogApp>>(emptyList())
         private set
@@ -59,6 +62,8 @@ object Repo {
         private set
     var settings by mutableStateOf(AppSettings())
         private set
+    var filter by mutableStateOf(BrowseFilter())
+        private set
 
     var checkingUpdates by mutableStateOf(false)
         private set
@@ -79,6 +84,7 @@ object Repo {
         ImageCache.init(appContext)
 
         settings = store.readSettings()
+        filter = store.readFilter()
         customRepos = store.readCustomRepos()
         bindings = store.readBindings()
         scannedPermissions = store.readScannedPermissions()
@@ -95,10 +101,22 @@ object Repo {
         // Scan installed apps right away off the main thread.
         rescanInstalled()
 
+        // Sync periodic auto-update job schedule with persisted preference (default OFF).
+        AutoUpdateJobService.syncSchedule(appContext, settings.autoUpdate)
+
         // Auto-refresh catalog on first run or when cache is stale.
         val age = catalogFetchedAt?.let { System.currentTimeMillis() - it } ?: Long.MAX_VALUE
         if (forumCatalog.isEmpty() || age > STALE_CATALOG_MS) {
             refreshCatalog()
+        }
+
+        // If Automatic updates is enabled, quietly check & silently update InkWell-managed apps
+        // at most once every 12h on open (covers DuraSpeed deferring screen-off JobScheduler runs).
+        if (settings.autoUpdate) {
+            val sinceLastAuto = System.currentTimeMillis() - store.readLastAutoCheckAt()
+            if (sinceLastAuto >= AUTO_UPDATE_INTERVAL_MS) {
+                scope.launch { runAutoUpdateCycle(force = false) }
+            }
         }
     }
 
@@ -327,8 +345,9 @@ object Repo {
                 }
 
                 val updatedResolved = resolvedReleases.toMutableMap()
+                val totalToCheck = resolvable.size + 1
                 resolvable.forEachIndexed { idx, app ->
-                    updateCheckStatus = "Checking ${idx + 1} / ${resolvable.size}…"
+                    updateCheckStatus = "Checking ${idx + 1} / $totalToCheck…"
                     val res = withContext(Dispatchers.IO) {
                         Resolver.resolve(
                             app = app,
@@ -341,14 +360,28 @@ object Repo {
                         updatedResolved[app.appKey] = res
                     }
                 }
+
+                // Also check InkWell itself on GitHub Releases.
+                updateCheckStatus = "Checking $totalToCheck / $totalToCheck…"
+                val selfRes = withContext(Dispatchers.IO) {
+                    Resolver.resolveGitHub(SELF_GITHUB_OWNER, SELF_GITHUB_REPO, null, store, settings.githubToken)
+                }
+                if (selfRes != null && VersionCompare.isNewer(selfRes.versionName, BuildConfig.VERSION_NAME)) {
+                    selfUpdateRelease = selfRes
+                    selfUpdateStatus = "Update available: ${formatVersionTag(selfRes.versionName)}"
+                } else {
+                    selfUpdateRelease = null
+                    selfUpdateStatus = "Up to date (${formatVersionTag(BuildConfig.VERSION_NAME)})"
+                }
+
                 resolvedReleases = updatedResolved
                 recomputeMatchesAndUpdates()
 
-                val count = updates.size
+                val count = updates.size + if (selfUpdateRelease != null) 1 else 0
                 updateCheckStatus = when (count) {
-                    0 -> "All apps up to date"
-                    1 -> "1 update available"
-                    else -> "$count updates available"
+                    0 -> "Up to date"
+                    1 -> "1 update"
+                    else -> "$count updates"
                 }
             } catch (e: Exception) {
                 updateCheckStatus = e.message ?: "Update check failed"
@@ -497,8 +530,96 @@ object Repo {
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        val prevAuto = settings.autoUpdate
         settings = transform(settings)
         scope.launch(Dispatchers.IO) { store.writeSettings(settings) }
+        if (settings.autoUpdate != prevAuto && ::appContext.isInitialized) {
+            AutoUpdateJobService.syncSchedule(appContext, settings.autoUpdate)
+        }
+    }
+
+    /**
+     * Runs a quiet automatic update check and silently installs updates for InkWell-managed apps
+     * (Android 12+ USER_ACTION_NOT_REQUIRED). Never self-updates InkWell while running and never
+     * pops up surprise confirmation dialogs.
+     */
+    suspend fun runAutoUpdateCycle(force: Boolean = false) {
+        if (!::appContext.isInitialized || !settings.autoUpdate || autoUpdating) return
+        val now = System.currentTimeMillis()
+        if (!force && (now - store.readLastAutoCheckAt()) < AUTO_UPDATE_INTERVAL_MS) return
+
+        autoUpdating = true
+        try {
+            val scanned = withContext(Dispatchers.IO) {
+                Installed.scanInstalledUserApps(appContext, store)
+            }
+            installedApps = scanned
+            recomputeMatchesAndUpdates()
+
+            val boundApps = catalog.filter { it.appKey in bindings }
+            val resolvable = boundApps.filter { app ->
+                when (val src = app.source) {
+                    is InstallSource.GitHubRelease,
+                    is InstallSource.FDroidPackage,
+                    is InstallSource.CodebergRelease,
+                    -> true
+                    is InstallSource.DirectApk ->
+                        settings.checkGithubDirectly &&
+                            (src.githubRepo != null || src.codebergRepo != null || src.fdroidPackageId != null)
+                    is InstallSource.ExternalWeb -> false
+                }
+            }
+
+            val updatedResolved = resolvedReleases.toMutableMap()
+            for (app in resolvable) {
+                val res = withContext(Dispatchers.IO) {
+                    Resolver.resolve(
+                        app = app,
+                        etagStore = store,
+                        githubToken = settings.githubToken,
+                        preferUpstreamLatest = true,
+                    )
+                }
+                if (res != null) {
+                    updatedResolved[app.appKey] = res
+                }
+            }
+            resolvedReleases = updatedResolved
+            recomputeMatchesAndUpdates()
+
+            withContext(Dispatchers.IO) { store.writeLastAutoCheckAt(System.currentTimeMillis()) }
+
+            val catalogByKey = catalog.associateBy { it.appKey }
+            var installedCount = 0
+            for (cand in updates.values.toList()) {
+                if (!settings.autoUpdate) break
+                val app = catalogByKey[cand.appKey] ?: continue
+                if (!Installer.isManagedByInkWell(appContext, cand.packageName)) continue
+                val resolved = cand.resolved ?: withContext(Dispatchers.IO) {
+                    Resolver.resolve(
+                        app = app,
+                        etagStore = store,
+                        githubToken = settings.githubToken,
+                        preferUpstreamLatest = false,
+                    )
+                } ?: continue
+                val ok = Installer.trySilentUpdate(appContext, app, resolved, cand.packageName)
+                if (ok) installedCount++
+            }
+            logInfo("Auto-update cycle finished: candidates=${updates.size}, silentlyUpdated=$installedCount")
+            if (installedCount > 0) {
+                rescanInstalled()
+            }
+        } catch (e: Exception) {
+            logInfo("Auto-update cycle failed: ${e.message}")
+        } finally {
+            autoUpdating = false
+        }
+    }
+
+    fun updateFilter(next: BrowseFilter) {
+        filter = next
+        scope.launch(Dispatchers.IO) { store.writeFilter(next) }
     }
 
     fun checkSelfUpdate() {

@@ -231,6 +231,7 @@ data class CustomRepo(
 data class AppSettings(
     val githubToken: String = "",
     val checkGithubDirectly: Boolean = true,
+    val autoUpdate: Boolean = false,
     val deleteApkAfterInstall: Boolean = true,
     val showIconsInBrowse: Boolean = true,
     val useGitHubIndex: Boolean = true,
@@ -238,8 +239,8 @@ data class AppSettings(
 )
 
 enum class SortOption(val label: String) {
+    RECENTLY_UPDATED("Recently updated"),
     TOP_RATED("Top rated"),
-    NEWEST("Newest"),
     MOST_RATED("Most rated"),
     MOST_VIEWED("Most viewed"),
     NAME_AZ("A–Z"),
@@ -249,9 +250,10 @@ data class BrowseFilter(
     val mmdOnly: Boolean = false,
     val directOnly: Boolean = false,
     val ossOnly: Boolean = false,
-    val sort: SortOption = SortOption.TOP_RATED,
+    val sort: SortOption = SortOption.RECENTLY_UPDATED,
 ) {
     val hasActiveToggle: Boolean get() = mmdOnly || directOnly || ossOnly
+    val isNonDefault: Boolean get() = hasActiveToggle || sort != SortOption.RECENTLY_UPDATED
 }
 
 /** Canonical category labels & ordering matching forum.mudita.com categories + Custom. */

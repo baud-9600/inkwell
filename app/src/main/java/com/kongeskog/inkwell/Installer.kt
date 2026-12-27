@@ -1,11 +1,14 @@
 package com.kongeskog.inkwell
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.runtime.getValue
@@ -13,13 +16,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
 
 sealed interface InstallState {
     data object Idle : InstallState
@@ -70,6 +78,19 @@ object Installer {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var activeJob: Job? = null
+    private var watchdogJob: Job? = null
+    private var activityRef: WeakReference<Activity>? = null
+
+    @Volatile
+    private var receiverRegistered = false
+
+    private val dynamicReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == ACTION_INSTALL_RESULT) {
+                onReceiveInstallResult(context, intent)
+            }
+        }
+    }
 
     data class PendingCommit(
         val sessionId: Int,
@@ -79,10 +100,75 @@ object Installer {
         val versionCode: Long,
         val sha256: String,
         val apkFile: File,
+        @Volatile var confirmationShown: Boolean = false,
+    )
+
+    private data class SilentCommit(
+        val sessionId: Int,
+        val appKey: String,
+        val packageName: String,
+        val versionName: String,
+        val versionCode: Long,
+        val sha256: String,
+        val apkFile: File,
+        val result: CompletableDeferred<Boolean>,
     )
 
     @Volatile
     private var pendingCommit: PendingCommit? = null
+
+    private val silentCommits = ConcurrentHashMap<Int, SilentCommit>()
+
+    /** Returns true if InkWell is the recorded installer for [packageName] (eligible for API 31+ silent updates). */
+    fun isManagedByInkWell(context: Context, packageName: String): Boolean = try {
+        val src = context.packageManager.getInstallSourceInfo(packageName)
+        src.installingPackageName == context.packageName
+    } catch (_: Exception) {
+        false
+    }
+
+    fun attachActivity(activity: Activity) {
+        activityRef = WeakReference(activity)
+        ensureReceiverRegistered(activity.applicationContext)
+    }
+
+    fun ensureReceiverRegistered(appCtx: Context) {
+        if (receiverRegistered) return
+        synchronized(this) {
+            if (receiverRegistered) return
+            val filter = IntentFilter(ACTION_INSTALL_RESULT)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appCtx.registerReceiver(dynamicReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                appCtx.registerReceiver(dynamicReceiver, filter)
+            }
+            receiverRegistered = true
+        }
+    }
+
+    /** Reconciles UI if the user dismissed the system installer prompt and returned to InkWell. */
+    fun onHostResume(context: Context) {
+        val commit = pendingCommit ?: return
+        if (state !is InstallState.Installing || !commit.confirmationShown) return
+        val appCtx = context.applicationContext
+        scope.launch {
+            delay(450L)
+            val current = pendingCommit
+            if (current != null && current.sessionId == commit.sessionId && state is InstallState.Installing) {
+                val activeSession = try {
+                    appCtx.packageManager.packageInstaller.getSessionInfo(commit.sessionId)
+                } catch (_: Exception) {
+                    null
+                }
+                if (activeSession == null) {
+                    pendingCommit = null
+                    state = InstallState.Idle
+                    Repo.rescanInstalled()
+                }
+            }
+        }
+    }
 
     fun resetIfFinished(appKey: String? = null) {
         val s = state
@@ -107,6 +193,22 @@ object Installer {
     fun cancelActive() {
         activeJob?.cancel()
         activeJob = null
+        watchdogJob?.cancel()
+        watchdogJob = null
+        val commit = pendingCommit
+        pendingCommit = null
+        if (commit != null) {
+            val ctx = activityRef?.get()?.applicationContext
+            if (ctx != null) {
+                try {
+                    ctx.packageManager.packageInstaller.abandonSession(commit.sessionId)
+                } catch (_: Exception) {
+                }
+            }
+            if (Repo.settings.deleteApkAfterInstall) {
+                commit.apkFile.delete()
+            }
+        }
         val key = appKeyOf(state)
         state = if (key != null) InstallState.Cancelled(key) else InstallState.Idle
     }
@@ -289,14 +391,20 @@ object Installer {
     ) {
         state = InstallState.Installing(appKey)
         val versionName = archiveInfo.versionName.ifBlank { fallbackVersion }
+        ensureReceiverRegistered(appCtx)
 
-        val committedViaSession = withContext(Dispatchers.IO) {
+        val committedSessionId = withContext(Dispatchers.IO) {
             try {
                 val pi = appCtx.packageManager.packageInstaller
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                     setSize(apkFile.length())
                     if (archiveInfo.packageName.isNotBlank()) {
                         setAppPackageName(archiveInfo.packageName)
+                        if (Installed.isPackageInstalled(appCtx, archiveInfo.packageName) &&
+                            isManagedByInkWell(appCtx, archiveInfo.packageName)
+                        ) {
+                            setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                        }
                     }
                 }
                 val sessionId = pi.createSession(params)
@@ -316,8 +424,10 @@ object Installer {
                         }
                         session.fsync(out)
                     }
-                    val callbackIntent = Intent(appCtx, InstallResultReceiver::class.java).apply {
-                        action = ACTION_INSTALL_RESULT
+                    // Deliver to our dynamically registered BroadcastReceiver (MediaTek/Android 12
+                    // skips non-exported static manifest receivers for PackageInstaller broadcasts).
+                    val callbackIntent = Intent(ACTION_INSTALL_RESULT).apply {
+                        setPackage(appCtx.packageName)
                         putExtra(EXTRA_APP_KEY, appKey)
                     }
                     // FLAG_MUTABLE is required on Android 12 (API 31) so PackageInstaller can add EXTRA_STATUS / EXTRA_INTENT.
@@ -327,48 +437,231 @@ object Installer {
                         callbackIntent,
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
                     )
+                    logInstall("Commit session=$sessionId pkg=${archiveInfo.packageName} ver=$versionName")
                     session.commit(pending.intentSender)
                 }
-                true
-            } catch (_: Exception) {
+                sessionId
+            } catch (e: Exception) {
+                logInstall("Session commit failed: ${e.message}")
                 pendingCommit = null
-                false
+                null
             }
         }
 
-        if (!committedViaSession) {
-            // Fallback to proven ACTION_VIEW + FileProvider flow.
-            val launched = launchViewInstallFallback(appCtx, apkFile)
-            if (!launched) {
-                state = InstallState.Failed(appKey, "Could not launch system installer.")
-            } else {
-                // Save tentative binding on next ON_RESUME rescan; return UI to idle cleanly.
-                state = InstallState.Idle
+        if (committedSessionId == null) {
+            fallbackToViewInstaller(appCtx, appKey, apkFile)
+        } else {
+            // Safety watchdog: if the system never delivers STATUS_PENDING_USER_ACTION within 4s,
+            // fall back directly to ACTION_VIEW + FileProvider so the user is never stuck.
+            watchdogJob?.cancel()
+            watchdogJob = scope.launch {
+                delay(4_000L)
+                val commit = pendingCommit
+                if (commit != null &&
+                    commit.sessionId == committedSessionId &&
+                    !commit.confirmationShown &&
+                    state is InstallState.Installing
+                ) {
+                    logInstall("Session=$committedSessionId timed out waiting for prompt; falling back to ACTION_VIEW")
+                    pendingCommit = null
+                    try {
+                        appCtx.packageManager.packageInstaller.abandonSession(committedSessionId)
+                    } catch (_: Exception) {
+                    }
+                    fallbackToViewInstaller(appCtx, appKey, apkFile)
+                }
             }
         }
+    }
+
+    private fun fallbackToViewInstaller(appCtx: Context, appKey: String, apkFile: File) {
+        val launched = launchViewInstallFallback(activityRef?.get() ?: appCtx, apkFile)
+        if (!launched) {
+            state = InstallState.Failed(appKey, "Could not launch system installer.")
+        } else {
+            // Return UI to idle cleanly; MainActivity.onResume rescans installed apps afterward.
+            state = InstallState.Idle
+        }
+    }
+
+    /**
+     * Attempts a completely silent Android 12+ (`USER_ACTION_NOT_REQUIRED`) background update
+     * for an app whose installer of record is InkWell. Never bypasses SHA-256 verification and
+     * never interrupts the user with surprise confirmation dialogs (abandons cleanly if user
+     * action is required so the update stays queued in Installed -> Updates available).
+     */
+    suspend fun trySilentUpdate(
+        context: Context,
+        app: CatalogApp,
+        resolved: ResolvedApk,
+        expectedPackageName: String,
+    ): Boolean {
+        val appCtx = context.applicationContext
+        if (state !is InstallState.Idle) return false
+        if (!appCtx.packageManager.canRequestPackageInstalls()) return false
+        if (!isManagedByInkWell(appCtx, expectedPackageName)) return false
+
+        val apkDir = File(appCtx.cacheDir, "apks").apply { mkdirs() }
+        val safeName = "auto_${app.appKey.replace(Regex("[^A-Za-z0-9._-]"), "_")}"
+        val partFile = File(apkDir, "$safeName.apk.part")
+        val finalFile = File(apkDir, "$safeName.apk")
+        partFile.delete()
+        finalFile.delete()
+
+        val dl = try {
+            withContext(Dispatchers.IO) {
+                Net.downloadToFile(url = resolved.downloadUrl, dest = partFile)
+            }
+        } catch (e: Exception) {
+            logInstall("Auto-update download failed for ${app.name}: ${e.message}")
+            partFile.delete()
+            return false
+        }
+
+        if (!partFile.renameTo(finalFile)) {
+            partFile.copyTo(finalFile, overwrite = true)
+            partFile.delete()
+        }
+
+        val archiveInfo = withContext(Dispatchers.IO) { Installed.inspectApkFile(appCtx, finalFile) }
+        if (archiveInfo == null || archiveInfo.packageName != expectedPackageName) {
+            finalFile.delete()
+            return false
+        }
+
+        val expectedSha = resolved.sha256?.trim()?.lowercase()?.takeIf { it.length == 64 }
+        if (expectedSha != null && !expectedSha.equals(dl.sha256, ignoreCase = true)) {
+            logInstall("Auto-update aborted for ${app.name}: SHA-256 mismatch")
+            finalFile.delete()
+            return false
+        }
+
+        ensureReceiverRegistered(appCtx)
+        val versionName = archiveInfo.versionName.ifBlank { resolved.versionName }
+        val deferred = CompletableDeferred<Boolean>()
+
+        val sessionId = withContext(Dispatchers.IO) {
+            try {
+                val pi = appCtx.packageManager.packageInstaller
+                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                    setSize(finalFile.length())
+                    setAppPackageName(archiveInfo.packageName)
+                    setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                }
+                val id = pi.createSession(params)
+                silentCommits[id] = SilentCommit(
+                    sessionId = id,
+                    appKey = app.appKey,
+                    packageName = archiveInfo.packageName,
+                    versionName = versionName,
+                    versionCode = archiveInfo.versionCode,
+                    sha256 = dl.sha256,
+                    apkFile = finalFile,
+                    result = deferred,
+                )
+                pi.openSession(id).use { session ->
+                    session.openWrite("base.apk", 0, finalFile.length()).use { out ->
+                        finalFile.inputStream().use { input -> input.copyTo(out, 64 * 1024) }
+                        session.fsync(out)
+                    }
+                    val callbackIntent = Intent(ACTION_INSTALL_RESULT).apply {
+                        setPackage(appCtx.packageName)
+                        putExtra(EXTRA_APP_KEY, app.appKey)
+                    }
+                    val pending = PendingIntent.getBroadcast(
+                        appCtx,
+                        id,
+                        callbackIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                    )
+                    logInstall("Auto-update commit session=$id pkg=${archiveInfo.packageName} ver=$versionName")
+                    session.commit(pending.intentSender)
+                }
+                id
+            } catch (e: Exception) {
+                logInstall("Auto-update commit failed for ${app.name}: ${e.message}")
+                finalFile.delete()
+                null
+            }
+        } ?: return false
+
+        val ok = withTimeoutOrNull(25_000L) { deferred.await() } ?: false
+        if (!ok) {
+            silentCommits.remove(sessionId)?.let { sc ->
+                try {
+                    appCtx.packageManager.packageInstaller.abandonSession(sc.sessionId)
+                } catch (_: Exception) {
+                }
+                sc.apkFile.delete()
+            }
+        }
+        return ok
     }
 
     internal fun onReceiveInstallResult(context: Context, intent: Intent) {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val statusMsg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
+        val sessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+
+        // Handle silent background auto-update sessions separately so interactive UI stays calm.
+        val silent = if (sessionId != -1) silentCommits.remove(sessionId) else null
+        if (silent != null) {
+            logInstall("SilentInstallResult session=$sessionId status=$status pkg=${silent.packageName} msg=$statusMsg")
+            if (status == PackageInstaller.STATUS_SUCCESS) {
+                if (Repo.settings.deleteApkAfterInstall) silent.apkFile.delete()
+                Repo.recordInstallSuccess(
+                    appKey = silent.appKey,
+                    packageName = silent.packageName,
+                    versionName = silent.versionName,
+                    versionCode = silent.versionCode,
+                    sha256 = silent.sha256,
+                )
+                silent.result.complete(true)
+            } else {
+                if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                    try {
+                        context.packageManager.packageInstaller.abandonSession(sessionId)
+                    } catch (_: Exception) {
+                    }
+                }
+                silent.apkFile.delete()
+                silent.result.complete(false)
+            }
+            return
+        }
+
         val commit = pendingCommit
         val appKey = commit?.appKey ?: intent.getStringExtra(EXTRA_APP_KEY).orEmpty()
+        logInstall("InstallResult status=$status appKey=$appKey msg=$statusMsg")
 
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                watchdogJob?.cancel()
+                commit?.confirmationShown = true
                 @Suppress("DEPRECATION")
                 val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
                 if (confirm != null) {
-                    confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    val host = activityRef?.get()
                     try {
-                        context.startActivity(confirm)
+                        if (host != null && !host.isFinishing && !host.isDestroyed) {
+                            host.startActivity(confirm)
+                        } else {
+                            confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(confirm)
+                        }
                     } catch (e: Exception) {
+                        logInstall("Failed to launch CONFIRM_INSTALL: ${e.message}")
                         pendingCommit = null
-                        state = InstallState.Failed(appKey, "Could not open install confirmation.")
+                        if (commit != null) {
+                            fallbackToViewInstaller(context.applicationContext, appKey, commit.apkFile)
+                        } else {
+                            state = InstallState.Failed(appKey, "Could not open install confirmation.")
+                        }
                     }
                 }
             }
             PackageInstaller.STATUS_SUCCESS -> {
+                watchdogJob?.cancel()
                 pendingCommit = null
                 if (commit != null) {
                     if (Repo.settings.deleteApkAfterInstall) {
@@ -388,6 +681,7 @@ object Installer {
                 }
             }
             PackageInstaller.STATUS_FAILURE_ABORTED -> {
+                watchdogJob?.cancel()
                 pendingCommit = null
                 if (commit != null && Repo.settings.deleteApkAfterInstall) {
                     commit.apkFile.delete()
@@ -395,6 +689,7 @@ object Installer {
                 state = InstallState.Cancelled(appKey)
             }
             PackageInstaller.STATUS_FAILURE_CONFLICT -> {
+                watchdogJob?.cancel()
                 val existingPkg = commit?.packageName.orEmpty()
                 pendingCommit = null
                 if (commit != null && Repo.settings.deleteApkAfterInstall) {
@@ -407,6 +702,7 @@ object Installer {
                 )
             }
             else -> {
+                watchdogJob?.cancel()
                 pendingCommit = null
                 if (commit != null && Repo.settings.deleteApkAfterInstall) {
                     commit.apkFile.delete()
@@ -430,12 +726,19 @@ object Installer {
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
         true
     } catch (_: Exception) {
         false
+    }
+
+    private fun logInstall(msg: String) {
+        try {
+            android.util.Log.i("InkWell", msg)
+        } catch (_: Throwable) {
+        }
     }
 
     fun openUnknownSourcesSettings(context: Context) {

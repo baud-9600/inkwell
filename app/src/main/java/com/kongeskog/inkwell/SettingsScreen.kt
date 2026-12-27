@@ -125,6 +125,16 @@ fun SettingsScreen(
                 DottedDivider(Modifier.padding(start = 16.dp))
             }
 
+            item(key = "auto_update") {
+                SettingsSwitchRow(
+                    title = "Automatic updates",
+                    subtitle = "Silently update InkWell-installed apps daily (off by default)",
+                    checked = settings.autoUpdate,
+                    onCheckedChange = { v -> Repo.updateSettings { it.copy(autoUpdate = v) } },
+                )
+                DottedDivider(Modifier.padding(start = 16.dp))
+            }
+
             item(key = "delete_apk") {
                 SettingsSwitchRow(
                     title = "Delete APK after install",
@@ -137,7 +147,7 @@ fun SettingsScreen(
 
             item(key = "show_icons") {
                 SettingsSwitchRow(
-                    title = "Show icons in Browse",
+                    title = "Show icons in Home",
                     subtitle = "Turn off for minimal text-only rows",
                     checked = settings.showIconsInBrowse,
                     onCheckedChange = { v -> Repo.updateSettings { it.copy(showIconsInBrowse = v) } },
@@ -561,78 +571,6 @@ fun LinkInstalledAppScreen(
                     }
                     DottedDivider(Modifier.padding(start = 16.dp))
                 }
-            }
-        }
-    }
-}
-
-@Composable
-fun LinkCatalogAppScreen(
-    installed: InstalledAppInfo,
-    onBack: () -> Unit,
-) {
-    var query by remember { mutableStateOf("") }
-    val catalog = Repo.catalog
-    val filtered = remember(catalog, query) {
-        val q = query.trim().lowercase()
-        catalog
-            .filter { q.isEmpty() || it.name.lowercase().contains(q) || it.username.lowercase().contains(q) }
-            .sortedBy { it.name.lowercase() }
-    }
-
-    Column(Modifier.fillMaxSize()) {
-        InkAppBar(title = "Link ${installed.label}", onBack = onBack)
-        SolidDivider(thickness = 2.dp)
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-            TextFieldMMD(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { TextMMD("Filter catalog apps") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        SolidDivider(thickness = 1.dp)
-        ScrollList(Modifier.weight(1f)) {
-            items(filtered, key = { it.appKey }) { app ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(68.dp)
-                        .clickable {
-                            Repo.bindManually(app.appKey, installed)
-                            onBack()
-                        }
-                        .padding(start = 16.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        TextMMD(
-                            text = app.name,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        TextMMD(
-                            text = "${app.displayCategory} · ${formatVersionTag(app.apkVersion)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    OutlinedButtonMMD(
-                        onClick = {
-                            Repo.bindManually(app.appKey, installed)
-                            onBack()
-                        },
-                        modifier = Modifier.height(44.dp),
-                        border = BorderStroke(2.dp, Color.Black),
-                    ) {
-                        TextMMD("Link", fontSize = 14.sp)
-                    }
-                }
-                DottedDivider(Modifier.padding(start = 16.dp))
             }
         }
     }

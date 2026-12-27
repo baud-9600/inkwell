@@ -115,11 +115,15 @@ class IndexApiTest {
         val dir = Files.createTempDirectory("inkwell-index-test").toFile()
         try {
             val store = Store(dir)
+            assertFalse(AppSettings().autoUpdate)
             val customUrl = "https://raw.githubusercontent.com/example/index/catalog/index.json"
-            store.writeSettings(AppSettings(useGitHubIndex = false, catalogIndexUrl = customUrl))
+            store.writeSettings(AppSettings(autoUpdate = true, useGitHubIndex = false, catalogIndexUrl = customUrl))
             val loadedSettings = store.readSettings()
+            assertTrue(loadedSettings.autoUpdate)
             assertFalse(loadedSettings.useGitHubIndex)
             assertEquals(customUrl, loadedSettings.catalogIndexUrl)
+            store.writeLastAutoCheckAt(987654L)
+            assertEquals(987654L, store.readLastAutoCheckAt())
 
             val curated = IndexApi.parseIndex(
                 """
@@ -199,5 +203,62 @@ class IndexApiTest {
 
         val ranked = filterAndSort(apps, "katapult", BrowseFilter(), categoryFilter = null)
         assertEquals(listOf("Katapult", "Katapult Helper", "Weather Plus"), ranked.map { it.name })
+    }
+
+    @Test
+    fun defaultSortOrdersByMostRecentlyUpdatedAndStorePersistsFilter() {
+        val apps = IndexApi.parseIndex(
+            """
+            {
+              "apps": [
+                {
+                  "appKey": "forum:1",
+                  "name": "Older Top Rated",
+                  "category": "utilities",
+                  "apkLink": "https://example.com/1.apk",
+                  "communityAverage": 5.0,
+                  "communityCount": 50,
+                  "createdAt": "2026-06-01T00:00:00Z",
+                  "updatedAt": "2026-08-01T00:00:00Z"
+                },
+                {
+                  "appKey": "forum:2",
+                  "name": "Fresh Release",
+                  "category": "utilities",
+                  "apkLink": "https://example.com/2.apk",
+                  "communityAverage": 4.2,
+                  "communityCount": 3,
+                  "createdAt": "2026-09-01T00:00:00Z",
+                  "updatedAt": "2026-12-22T09:55:28Z"
+                },
+                {
+                  "appKey": "forum:3",
+                  "name": "Version Bumped",
+                  "category": "utilities",
+                  "apkLink": "https://example.com/3.apk",
+                  "communityAverage": 4.5,
+                  "communityCount": 10,
+                  "createdAt": "2026-07-01T00:00:00Z",
+                  "updatedAt": "2026-11-01T00:00:00Z",
+                  "versionUpdatedAt": "2026-12-20T12:00:00Z"
+                }
+              ]
+            }
+            """.trimIndent(),
+        ).apps
+
+        assertEquals(SortOption.RECENTLY_UPDATED, BrowseFilter().sort)
+        val sorted = filterAndSort(apps, "", BrowseFilter(), categoryFilter = null)
+        assertEquals(listOf("Fresh Release", "Version Bumped", "Older Top Rated"), sorted.map { it.name })
+
+        val dir = Files.createTempDirectory("inkwell-filter-test").toFile()
+        try {
+            val store = Store(dir)
+            val saved = BrowseFilter(mmdOnly = true, directOnly = false, ossOnly = true, sort = SortOption.TOP_RATED)
+            store.writeFilter(saved)
+            assertEquals(saved, store.readFilter())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

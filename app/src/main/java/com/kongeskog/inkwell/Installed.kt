@@ -198,8 +198,11 @@ object Installed {
                     resolved = resolved,
                 )
             }
-            // Same or higher version with a known differing SHA-256 digest (e.g., hotfix rebuild).
-            if (!resolved.sha256.isNullOrBlank() &&
+            // Same-version differing SHA-256 hotfix only when previously installed or SHA-matched
+            // from this store (avoids false v1.6.0 -> v1.6.0 prompts on locally built/signed APKs).
+            val shaTrusted = binding.linkedBy == "install" || binding.linkedBy == "sha256"
+            if (shaTrusted &&
+                !resolved.sha256.isNullOrBlank() &&
                 binding.installedSha256.isNotBlank() &&
                 !resolved.sha256.equals(binding.installedSha256, ignoreCase = true) &&
                 VersionCompare.compare(resolved.versionName, binding.installedVersionName) >= 0

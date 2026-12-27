@@ -163,6 +163,7 @@ class ForumApiTest {
         assertEquals(412, operator.views)
         assertEquals(9, operator.postsCount)
         assertEquals(4.5, operator.communityPlainAverage!!, 0.001)
+        assertEquals("2026-12-01T10:00:00.000Z", operator.updatedAt)
         assertNull(operator.apkChecksum) // empty string normalized to null
         assertEquals(1, operator.screenshotUrls.size)
 

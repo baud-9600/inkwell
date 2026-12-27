@@ -1,38 +1,53 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Crisp pure black-and-white inkwell & fountain pen nib emblem for E Ink. -->
+<!-- InkWell's icon: a glass inkwell with a notched feather quill, in a rounded square matching Mudita's app icons. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Pure white backdrop -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M0,0h108v108h-108z" />
-    <!-- Outer rounded frame (bold monochrome stroke) -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#000000"
-        android:strokeWidth="5.5"
-        android:pathData="M24,18h60a6,6 0,0 1,6 6v60a6,6 0,0 1,-6 6h-60a6,6 0,0 1,-6 -6v-60a6,6 0,0 1,6 -6z" />
-    <!-- Fountain pen nib pointing down into the inkwell -->
+        android:pathData="M25.67,0H82.33A25.67,25.67 0 0 1 108,25.67V82.33A25.67,25.67 0 0 1 82.33,108H25.67A25.67,25.67 0 0 1 0,82.33V25.67A25.67,25.67 0 0 1 25.67,0Z" />
     <path
         android:fillColor="#000000"
-        android:pathData="M54,66 L41,44 L47,30 L61,30 L67,44 Z" />
-    <!-- White nib breather hole & slit -->
+        android:fillType="evenOdd"
+        android:pathData="M25.67,0H82.33A25.67,25.67 0 0 1 108,25.67V82.33A25.67,25.67 0 0 1 82.33,108H25.67A25.67,25.67 0 0 1 0,82.33V25.67A25.67,25.67 0 0 1 25.67,0ZM25.67,3.33A22.33,22.33 0 0 0 3.33,25.67V82.33A22.33,22.33 0 0 0 25.67,104.67H82.33A22.33,22.33 0 0 0 104.67,82.33V25.67A22.33,22.33 0 0 0 82.33,3.33Z" />
+    <!-- Sweeping feather quill plume -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M54,44m-3.2,0a3.2,3.2 0,1 1,6.4 0a3.2,3.2 0,1 1,-6.4 0" />
-    <path
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.4"
-        android:pathData="M54,47 L54,66" />
-    <!-- Inkwell vessel rim & base below nib -->
+        android:strokeColor="#000000"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M52,45 C52,32 63,21 84,21 C84,31 79,38 73,42 L67,41 L71,45 C65,49 59,50 53,48 Z" />
+    <!-- Quill shaft curving smoothly down into inkwell mouth -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"
-        android:strokeWidth="5"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:pathData="M44,54 C51,45 62,35 76,27" />
+    <!-- Rounded inkwell bottle body -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#000000"
+        android:strokeWidth="3.5"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M36,70 L72,70 M40,70 L37,80 L71,80 L68,70" />
+        android:pathData="M36,60 C27,62 23,67 23,74 V79 C23,83 26.5,86 31,86 H57 C61.5,86 65,83 65,79 V74 C65,67 61,62 52,60" />
+    <!-- Inkwell collar lip -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#000000"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M34,54 H54 A3,3 0 0 1 54,60 H34 A3,3 0 0 1 34,54 Z" />
+    <!-- Gentle ink surface curve inside the well -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:pathData="M24,74.5 Q34,71.5 44,74.5 T64,74.5" />
 </vector>

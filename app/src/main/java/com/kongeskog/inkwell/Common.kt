@@ -5,19 +5,16 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -119,63 +116,6 @@ fun SolidDivider(modifier: Modifier = Modifier, thickness: Dp = 1.dp) {
             .height(thickness)
             .background(Color.Black),
     )
-}
-
-/**
- * Crisp monochrome E Ink top tab bar matching Mudita InkApps (pure white surface on all tabs,
- * 3dp solid black bottom indicator under active tab, 1dp full-width black divider).
- * Replaces MMD 1.0.2 TabRowMMD which fills unselected tabs to the right in solid black.
- */
-@Composable
-fun InkTabRow(
-    tabs: List<String>,
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Color.White),
-    ) {
-        SolidDivider(thickness = 1.dp)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .background(Color.White),
-        ) {
-            tabs.forEachIndexed { idx, label ->
-                val active = idx == selectedIndex
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        .background(Color.White)
-                        .clickable { onSelect(idx) },
-                ) {
-                    TextMMD(
-                        text = label,
-                        modifier = Modifier.align(Alignment.Center),
-                        fontSize = 15.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = Color.Black,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                    if (active) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .height(3.dp)
-                                .background(Color.Black),
-                        )
-                    }
-                }
-            }
-        }
-        SolidDivider(thickness = 1.dp)
-    }
 }
 
 /** Rounded-square 2dp black bordered monochrome app icon with clean 2-letter monogram fallback. */
@@ -489,7 +429,7 @@ fun formatStars(rating: Int): String {
 }
 
 fun formatRatingSummary(avg: Double?, count: Int): String {
-    if (avg == null) return if (count > 0) "$count ratings" else "Unrated"
+    if (avg == null || (avg <= 0.0 && count == 0)) return if (count > 0) "$count ratings" else "Unrated"
     val formatted = String.format(Locale.US, "%.1f", avg)
     return if (count > 0) "$formatted★ ($count)" else "$formatted★"
 }

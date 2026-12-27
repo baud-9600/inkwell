@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,7 +27,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -244,6 +247,12 @@ fun ScreenshotViewerScreen(
     }
     var idx by remember(app.appKey) { mutableIntStateOf(initialIndex.coerceIn(0, urls.lastIndex)) }
     val bmp by rememberEinkBitmap(urls[idx], ImageKind.SCREENSHOT)
+    val swipeThresholdPx = with(LocalDensity.current) { 40.dp.toPx() }
+
+    LaunchedEffect(urls, idx) {
+        urls.getOrNull(idx + 1)?.let { ImageCache.load(it, ImageKind.SCREENSHOT) }
+        urls.getOrNull(idx - 1)?.let { ImageCache.load(it, ImageKind.SCREENSHOT) }
+    }
 
     Column(Modifier.fillMaxSize().background(Color.White)) {
         InkAppBar(
@@ -257,7 +266,31 @@ fun ScreenshotViewerScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .padding(16.dp)
-                .border(2.dp, Color.Black, RoundedCornerShape(8.dp)),
+                .border(2.dp, Color.Black, RoundedCornerShape(8.dp))
+                .then(
+                    if (urls.size > 1) {
+                        Modifier.pointerInput(urls, idx) {
+                            var dragDelta = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { dragDelta = 0f },
+                                onDragCancel = { dragDelta = 0f },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragDelta += dragAmount
+                                },
+                                onDragEnd = {
+                                    when {
+                                        dragDelta < -swipeThresholdPx && idx < urls.lastIndex -> idx++
+                                        dragDelta > swipeThresholdPx && idx > 0 -> idx--
+                                    }
+                                    dragDelta = 0f
+                                },
+                            )
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             val loaded = bmp

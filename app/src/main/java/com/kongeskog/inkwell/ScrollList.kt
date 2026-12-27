@@ -5,9 +5,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.FlingBehavior
-import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,16 +41,17 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
 private val Overlap = 32.dp
-private val Thumb = 40.dp
+private val MinThumb = 28.dp
+private val MinThumbTravel = 6.dp
 
-/** Zero-momentum fling: stops dead on finger release so E Ink never ghosts with scroll animations. */
-private object NoFlingBehavior : FlingBehavior {
-    override suspend fun ScrollScope.performFling(initialVelocity: Float): Float = 0f
-}
+private data class ScrollMetrics(
+    val progress: Float,
+    val thumbFraction: Float,
+)
 
 /**
- * E Ink list with 1:1 finger drag (no inertial fling, no overscroll stretch, no scroll animations)
- * and a visible paged scrollbar (up/down chevron buttons + 8dp outlined thumb track + track jump).
+ * E Ink list with natural momentum scrolling (no overscroll stretch) and a visible proportional
+ * scrollbar (up/down page chevrons + 8dp outlined track with proportional thumb + tap/drag scrub).
  * Adapted from kompakt-stocks/ScrollList.kt.
  */
 @Composable
@@ -75,7 +75,6 @@ fun ScrollList(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     state = state,
-                    flingBehavior = NoFlingBehavior,
                     content = content,
                 )
             }
@@ -118,31 +117,73 @@ private fun Chevron(icon: Int, label: String, enabled: Boolean, onClick: () -> U
 }
 
 @Composable
-private fun Track(state: LazyListState, modifier: Modifier, onTap: (Float) -> Unit) {
-    val progress by remember(state) {
+private fun Track(state: LazyListState, modifier: Modifier, onScrub: (Float) -> Unit) {
+    val metrics by remember(state) {
         derivedStateOf {
             val info = state.layoutInfo
-            val first = info.visibleItemsInfo.firstOrNull()
-            when {
-                !state.canScrollBackward -> 0f
-                !state.canScrollForward -> 1f
-                first == null || info.totalItemsCount == 0 -> 0f
-                else -> {
-                    val average = info.visibleItemsInfo.sumOf { it.size }.toFloat() / info.visibleItemsInfo.size
-                    val viewport = info.viewportEndOffset - info.viewportStartOffset
-                    val range = average * info.totalItemsCount - viewport
-                    val scrolled = first.index * average - first.offset
-                    if (range > 0) (scrolled / range).coerceIn(0f, 1f) else 0f
+            val visible = info.visibleItemsInfo
+            val first = visible.firstOrNull()
+            val total = info.totalItemsCount
+            val viewport = (info.viewportEndOffset - info.viewportStartOffset).coerceAtLeast(1)
+            if (first == null || total == 0) {
+                ScrollMetrics(progress = 0f, thumbFraction = 1f)
+            } else {
+                // Estimate total content height cleanly: if every item is visible, sum exact sizes;
+                // otherwise use visible average so heterogeneous detail/settings items stay proportional.
+                val totalContentHeight = if (visible.size >= total) {
+                    val last = visible.last()
+                    ((last.offset + last.size) - first.offset).toFloat().coerceAtLeast(viewport.toFloat())
+                } else {
+                    val average = visible.sumOf { it.size }.toFloat() / visible.size
+                    (average * total).coerceAtLeast(viewport.toFloat())
                 }
+
+                val thumbFraction = (viewport.toFloat() / totalContentHeight).coerceIn(0f, 1f)
+                val range = totalContentHeight - viewport
+                val progress = when {
+                    !state.canScrollBackward -> 0f
+                    !state.canScrollForward -> 1f
+                    range <= 0f -> 0f
+                    else -> {
+                        val average = totalContentHeight / total
+                        val scrolled = first.index * average - (first.offset - info.viewportStartOffset)
+                        (scrolled / range).coerceIn(0f, 1f)
+                    }
+                }
+                ScrollMetrics(progress = progress, thumbFraction = thumbFraction)
             }
         }
     }
-    val thumb = with(LocalDensity.current) { Thumb.toPx() }
+
+    val density = LocalDensity.current
+    val minThumbPx = with(density) { MinThumb.toPx() }
+    val minTravelPx = with(density) { MinThumbTravel.toPx() }
+
+    fun thumbHeightFor(trackHeight: Float): Float {
+        if (trackHeight <= 0f) return 0f
+        val maxThumb = (trackHeight - minTravelPx).coerceAtLeast(minOf(minThumbPx, trackHeight))
+        return (trackHeight * metrics.thumbFraction).coerceIn(minOf(minThumbPx, maxThumb), maxThumb)
+    }
+
+    fun yToFraction(y: Float, trackHeight: Float): Float {
+        val h = thumbHeightFor(trackHeight)
+        val travel = (trackHeight - h).coerceAtLeast(1f)
+        return ((y - h / 2f) / travel).coerceIn(0f, 1f)
+    }
+
     Box(
         modifier
             .width(40.dp)
-            .pointerInput(Unit) {
-                detectTapGestures { onTap((it.y / size.height).coerceIn(0f, 1f)) }
+            .pointerInput(state) {
+                detectTapGestures { offset ->
+                    onScrub(yToFraction(offset.y, size.height.toFloat()))
+                }
+            }
+            .pointerInput(state) {
+                detectVerticalDragGestures { change, _ ->
+                    change.consume()
+                    onScrub(yToFraction(change.position.y, size.height.toFloat()))
+                }
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -152,10 +193,11 @@ private fun Track(state: LazyListState, modifier: Modifier, onTap: (Float) -> Un
                 .width(8.dp)
                 .border(1.dp, Color.Black, RoundedCornerShape(4.dp)),
         ) {
-            val h = minOf(thumb, size.height)
+            val h = thumbHeightFor(size.height)
+            val top = (size.height - h) * metrics.progress
             drawRoundRect(
                 Color.Black,
-                topLeft = Offset(0f, (size.height - h) * progress),
+                topLeft = Offset(0f, top),
                 size = Size(size.width, h),
                 cornerRadius = CornerRadius(size.width / 2),
             )
@@ -163,13 +205,13 @@ private fun Track(state: LazyListState, modifier: Modifier, onTap: (Float) -> Un
     }
 }
 
-/** Tapping the track jumps immediately (no animation) to that share of the scrollable distance. */
+/** Jumps immediately (no animation) to the requested share of the scrollable distance. */
 private suspend fun jump(state: LazyListState, fraction: Float) {
     val total = state.layoutInfo.totalItemsCount
     if (total == 0) return
     when {
-        fraction < 0.03f -> state.scrollToItem(0)
-        fraction > 0.97f -> {
+        fraction <= 0.02f -> state.scrollToItem(0)
+        fraction >= 0.98f -> {
             state.scrollToItem(total - 1)
             state.scrollBy(Float.MAX_VALUE / 4)
         }
@@ -177,8 +219,9 @@ private suspend fun jump(state: LazyListState, fraction: Float) {
             val info = state.layoutInfo
             val shown = info.visibleItemsInfo
             if (shown.isEmpty()) return
+            val viewport = (info.viewportEndOffset - info.viewportStartOffset).coerceAtLeast(1)
             val average = shown.sumOf { it.size }.toFloat() / shown.size
-            val range = average * total - (info.viewportEndOffset - info.viewportStartOffset)
+            val range = (average * total - viewport).coerceAtLeast(0f)
             val target = (fraction * range).coerceAtLeast(0f)
             val index = (target / average).toInt().coerceIn(0, total - 1)
             state.scrollToItem(index, (target - index * average).toInt())

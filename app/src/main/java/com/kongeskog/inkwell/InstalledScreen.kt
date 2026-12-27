@@ -1,6 +1,7 @@
 package com.kongeskog.inkwell
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,10 +17,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -36,7 +40,9 @@ import com.mudita.mmd.components.bottom_sheet.ModalBottomSheetMMD
 import com.mudita.mmd.components.bottom_sheet.rememberModalBottomSheetMMDState
 import com.mudita.mmd.components.buttons.ButtonMMD
 import com.mudita.mmd.components.buttons.OutlinedButtonMMD
+import com.mudita.mmd.components.progress_indicator.LinearProgressIndicatorMMD
 import com.mudita.mmd.components.text.TextMMD
+import com.mudita.mmd.components.text_field.TextFieldMMD
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -51,6 +57,8 @@ fun InstalledTab(
     val updates = Repo.updates
     val installedApps = Repo.installedApps
     val showIcons = Repo.settings.showIconsInBrowse
+    val selfRelease = Repo.selfUpdateRelease
+    val selfInstallState = Installer.state.takeIf { Installer.appKeyOf(it) == Repo.SELF_APP_KEY }
 
     val appsWithUpdates = remember(catalogByKey, updates) {
         updates.values.mapNotNull { cand ->
@@ -68,115 +76,215 @@ fun InstalledTab(
         installedApps.filter { it.packageName !in boundPackages }
     }
 
-    var showOther by remember { mutableStateOf(true) }
+    val totalUpdates = appsWithUpdates.size + if (selfRelease != null) 1 else 0
+    val installedSectionCount = upToDateApps.size + if (selfRelease == null) 1 else 0
+
+    // Scroll to the top whenever newly discovered updates appear so they aren't pushed above the fold.
+    LaunchedEffect(totalUpdates) {
+        if (totalUpdates > 0) {
+            listState.scrollToItem(0)
+        }
+    }
+
+    // Keep other sideloaded apps collapsed by default so Updates & matched apps stay focused.
+    var showOther by remember { mutableStateOf(false) }
     var selectedOther by remember { mutableStateOf<InstalledAppInfo?>(null) }
+    var inkwellSheetOpen by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
-        // Explicit update check header
-        Column(
+        // Stable single-button update header (no shifting status lines popping in/out)
+        val checkButtonLabel = when {
+            Repo.checkingUpdates -> Repo.updateCheckStatus.ifBlank { "Checking for updates…" }
+            Repo.updateCheckStatus.isNotBlank() -> "Check for updates · ${Repo.updateCheckStatus}"
+            else -> "Check for updates"
+        }
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             OutlinedButtonMMD(
                 onClick = { Repo.checkAllUpdates() },
                 enabled = !Repo.checkingUpdates,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
                 border = BorderStroke(2.dp, Color.Black),
             ) {
                 TextMMD(
-                    text = if (Repo.checkingUpdates) Repo.updateCheckStatus.ifBlank { "Checking…" } else "Check for updates",
+                    text = checkButtonLabel,
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
-                )
-            }
-            if (!Repo.checkingUpdates && Repo.updateCheckStatus.isNotBlank()) {
-                TextMMD(
-                    text = Repo.updateCheckStatus,
-                    style = MaterialTheme.typography.bodySmall,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
         SolidDivider(thickness = 1.dp)
 
-        if (appsWithUpdates.isEmpty() && upToDateApps.isEmpty() && otherSideloaded.isEmpty()) {
-            CenteredState(
-                text = "No sideloaded apps detected yet.",
-                modifier = Modifier.weight(1f),
-                actionLabel = "Scan installed apps",
-                onAction = { Repo.rescanInstalled() },
-            )
-        } else {
-            ScrollList(Modifier.weight(1f), state = listState) {
-                if (appsWithUpdates.isNotEmpty()) {
-                    item(key = "hdr_updates") {
-                        SectionHeader("Updates available (${appsWithUpdates.size})")
-                    }
-                    items(appsWithUpdates, key = { "upd_${it.first.appKey}" }) { (app, cand) ->
-                        UpdateAppRow(
-                            app = app,
-                            candidate = cand,
-                            showIcon = showIcons,
-                            onOpen = { onOpenApp(app) },
+        ScrollList(Modifier.weight(1f), state = listState) {
+            if (totalUpdates > 0) {
+                item(key = "hdr_updates") {
+                    SectionHeader("Updates available ($totalUpdates)")
+                }
+                if (selfRelease != null) {
+                    item(key = "upd_self_inkwell") {
+                        InkWellSelfRow(
+                            updateRelease = selfRelease,
+                            installState = selfInstallState,
+                            onClick = { inkwellSheetOpen = true },
                             onUpdate = {
-                                Installer.startInstall(context, app, preResolved = cand.resolved)
-                                onOpenApp(app)
+                                Installer.startDirectResolvedInstall(context, Repo.SELF_APP_KEY, selfRelease)
                             },
+                            onDelete = { Installer.launchUninstall(context, context.packageName) },
                         )
                         DottedDivider(Modifier.padding(start = 16.dp))
                     }
                 }
+                items(appsWithUpdates, key = { "upd_${it.first.appKey}" }) { (app, cand) ->
+                    UpdateAppRow(
+                        app = app,
+                        candidate = cand,
+                        showIcon = showIcons,
+                        onOpen = { onOpenApp(app) },
+                        onUpdate = {
+                            Installer.startInstall(context, app, preResolved = cand.resolved)
+                            onOpenApp(app)
+                        },
+                        onDelete = { Installer.launchUninstall(context, cand.packageName) },
+                    )
+                    DottedDivider(Modifier.padding(start = 16.dp))
+                }
+            }
 
-                if (upToDateApps.isNotEmpty()) {
-                    item(key = "hdr_uptodate") {
-                        SectionHeader("Matched & up to date (${upToDateApps.size})")
+            item(key = "hdr_installed") {
+                SectionHeader("Installed ($installedSectionCount)")
+            }
+
+            if (selfRelease == null) {
+                item(key = "ok_self_inkwell") {
+                    InkWellSelfRow(
+                        updateRelease = null,
+                        installState = selfInstallState,
+                        onClick = { inkwellSheetOpen = true },
+                        onUpdate = { Repo.checkSelfUpdate() },
+                        onDelete = { Installer.launchUninstall(context, context.packageName) },
+                    )
+                    DottedDivider(Modifier.padding(start = 16.dp))
+                }
+            }
+
+            items(upToDateApps, key = { "ok_${it.first.appKey}" }) { (app, binding) ->
+                UpToDateRow(
+                    app = app,
+                    binding = binding,
+                    showIcon = showIcons,
+                    onClick = { onOpenApp(app) },
+                    onDelete = { Installer.launchUninstall(context, binding.packageName) },
+                )
+                DottedDivider(Modifier.padding(start = 16.dp))
+            }
+
+            if (otherSideloaded.isNotEmpty()) {
+                item(key = "hdr_other") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .clickable { showOther = !showOther }
+                            .padding(start = 16.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        TextMMD(
+                            text = "Other sideloaded apps (${otherSideloaded.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        TextMMD(
+                            text = if (showOther) "Hide ▲" else "Show ▼",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
-                    items(upToDateApps, key = { "ok_${it.first.appKey}" }) { (app, binding) ->
-                        UpToDateRow(
-                            app = app,
-                            binding = binding,
-                            showIcon = showIcons,
-                            onClick = { onOpenApp(app) },
+                    SolidDivider(Modifier.padding(start = 16.dp), thickness = 1.dp)
+                }
+                if (showOther) {
+                    items(otherSideloaded, key = { "oth_${it.packageName}" }) { info ->
+                        OtherInstalledRow(
+                            info = info,
+                            onClick = { selectedOther = info },
+                            onDelete = { Installer.launchUninstall(context, info.packageName) },
                         )
                         DottedDivider(Modifier.padding(start = 16.dp))
                     }
                 }
+            }
+        }
+    }
 
-                if (otherSideloaded.isNotEmpty()) {
-                    item(key = "hdr_other") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .clickable { showOther = !showOther }
-                                .padding(start = 16.dp, end = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            TextMMD(
-                                text = "Other sideloaded apps (${otherSideloaded.size})",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            TextMMD(
-                                text = if (showOther) "Hide ▲" else "Show ▼",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        SolidDivider(Modifier.padding(start = 16.dp), thickness = 1.dp)
+    if (inkwellSheetOpen) {
+        val sheetState = rememberModalBottomSheetMMDState(skipPartiallyExpanded = true)
+        ModalBottomSheetMMD(onDismissRequest = { inkwellSheetOpen = false }, sheetState = sheetState) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextMMD(
+                    text = "InkWell",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                TextMMD(
+                    text = "${formatVersionTag(BuildConfig.VERSION_NAME)} · ${context.packageName}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                TextMMD(
+                    text = Repo.selfUpdateStatus ?: "Updates via github.com/kongeskog/inkwell",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(4.dp))
+                if (selfRelease != null) {
+                    ButtonMMD(
+                        onClick = {
+                            inkwellSheetOpen = false
+                            Installer.startDirectResolvedInstall(context, Repo.SELF_APP_KEY, selfRelease)
+                        },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                    ) {
+                        TextMMD(
+                            text = "Update to ${formatVersionTag(selfRelease.versionName)}",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
                     }
-                    if (showOther) {
-                        items(otherSideloaded, key = { "oth_${it.packageName}" }) { info ->
-                            OtherInstalledRow(
-                                info = info,
-                                onClick = { selectedOther = info },
-                            )
-                            DottedDivider(Modifier.padding(start = 16.dp))
-                        }
+                } else {
+                    OutlinedButtonMMD(
+                        onClick = { Repo.checkSelfUpdate() },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        border = BorderStroke(2.dp, Color.Black),
+                    ) {
+                        TextMMD("Check for update", style = MaterialTheme.typography.labelLarge)
                     }
                 }
+                OutlinedButtonMMD(
+                    onClick = {
+                        inkwellSheetOpen = false
+                        Installer.launchUninstall(context, context.packageName)
+                    },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    border = BorderStroke(2.dp, Color.Black),
+                ) {
+                    TextMMD("Uninstall InkWell", style = MaterialTheme.typography.labelLarge)
+                }
+                ButtonMMD(
+                    onClick = { inkwellSheetOpen = false },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    TextMMD("Close", style = MaterialTheme.typography.labelLarge)
+                }
+                Spacer(Modifier.height(12.dp))
             }
         }
     }
@@ -269,12 +377,124 @@ private fun SectionHeader(title: String) {
 }
 
 @Composable
+private fun InkWellSelfRow(
+    updateRelease: ResolvedApk?,
+    installState: InstallState?,
+    onClick: () -> Unit,
+    onUpdate: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_inkwell),
+                contentDescription = null,
+                modifier = Modifier.size(44.dp),
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    TextMMD(
+                        text = "InkWell",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                    PillBadge("THIS APP")
+                }
+                val sub = when {
+                    updateRelease != null ->
+                        "${formatVersionTag(BuildConfig.VERSION_NAME)} → ${formatVersionTag(updateRelease.versionName)} · GitHub"
+                    !Repo.selfUpdateStatus.isNullOrBlank() -> Repo.selfUpdateStatus!!
+                    else -> "${formatVersionTag(BuildConfig.VERSION_NAME)} · github.com/kongeskog/inkwell"
+                }
+                TextMMD(
+                    text = sub,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (updateRelease != null && installState !is InstallState.Downloading && installState !is InstallState.Verifying) {
+                Spacer(Modifier.width(6.dp))
+                ButtonMMD(
+                    onClick = onUpdate,
+                    modifier = Modifier.height(42.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                ) {
+                    TextMMD("Update", fontSize = 13.sp, maxLines = 1)
+                }
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = "Uninstall InkWell",
+                    tint = Color.Black,
+                )
+            }
+        }
+
+        if (installState is InstallState.Downloading) {
+            val pct = installState.percent
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicatorMMD(
+                progress = { (pct ?: 0) / 100f },
+                modifier = Modifier.fillMaxWidth().height(8.dp),
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextMMD(
+                    text = "Downloading ${formatBytes(installState.bytesRead)}" +
+                        if (pct != null) " ($pct%)" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                TextMMD(
+                    text = "Cancel",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { Installer.cancelActive() }.padding(4.dp),
+                )
+            }
+        } else if (installState is InstallState.Verifying || installState is InstallState.Installing) {
+            Spacer(Modifier.height(6.dp))
+            TextMMD(
+                text = if (installState is InstallState.Verifying) "Verifying APK…" else "Confirm install on system prompt…",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Bold,
+            )
+        } else if (installState is InstallState.Failed) {
+            Spacer(Modifier.height(6.dp))
+            TextMMD(
+                text = installState.message,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+@Composable
 private fun UpdateAppRow(
     app: CatalogApp,
     candidate: UpdateCandidate,
     showIcon: Boolean,
     onOpen: () -> Unit,
     onUpdate: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -302,13 +522,20 @@ private fun UpdateAppRow(
             )
             PillBadge(candidate.sourceLabel)
         }
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(4.dp))
         ButtonMMD(
             onClick = onUpdate,
-            modifier = Modifier.height(44.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+            modifier = Modifier.height(42.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
         ) {
-            TextMMD("Update", fontSize = 14.sp, maxLines = 1)
+            TextMMD("Update", fontSize = 13.sp, maxLines = 1)
+        }
+        IconButton(onClick = onDelete) {
+            Icon(
+                imageVector = Icons.Outlined.DeleteOutline,
+                contentDescription = "Uninstall ${app.name}",
+                tint = Color.Black,
+            )
         }
     }
 }
@@ -319,6 +546,7 @@ private fun UpToDateRow(
     binding: AppBinding,
     showIcon: Boolean,
     onClick: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -345,12 +573,13 @@ private fun UpToDateRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Icon(
-            Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-            contentDescription = null,
-            tint = Color.Black,
-            modifier = Modifier.size(22.dp),
-        )
+        IconButton(onClick = onDelete) {
+            Icon(
+                imageVector = Icons.Outlined.DeleteOutline,
+                contentDescription = "Uninstall ${app.name}",
+                tint = Color.Black,
+            )
+        }
     }
 }
 
@@ -358,6 +587,7 @@ private fun UpToDateRow(
 private fun OtherInstalledRow(
     info: InstalledAppInfo,
     onClick: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -384,11 +614,84 @@ private fun OtherInstalledRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Icon(
-            Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-            contentDescription = null,
-            tint = Color.Black,
-            modifier = Modifier.size(22.dp),
-        )
+        IconButton(onClick = onDelete) {
+            Icon(
+                imageVector = Icons.Outlined.DeleteOutline,
+                contentDescription = "Uninstall ${info.label}",
+                tint = Color.Black,
+            )
+        }
+    }
+}
+
+@Composable
+fun LinkCatalogAppScreen(
+    installed: InstalledAppInfo,
+    onBack: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val catalog = Repo.catalog
+    val filtered = remember(catalog, query) {
+        val q = query.trim().lowercase()
+        catalog
+            .filter { q.isEmpty() || it.name.lowercase().contains(q) || it.username.lowercase().contains(q) }
+            .sortedBy { it.name.lowercase() }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        InkAppBar(title = "Link ${installed.label}", onBack = onBack)
+        SolidDivider(thickness = 2.dp)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            TextFieldMMD(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { TextMMD("Filter catalog apps") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        SolidDivider(thickness = 1.dp)
+        ScrollList(Modifier.weight(1f)) {
+            items(filtered, key = { it.appKey }) { app ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(68.dp)
+                        .clickable {
+                            Repo.bindManually(app.appKey, installed)
+                            onBack()
+                        }
+                        .padding(start = 16.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        TextMMD(
+                            text = app.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        TextMMD(
+                            text = "${app.displayCategory} · ${formatVersionTag(app.apkVersion)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    OutlinedButtonMMD(
+                        onClick = {
+                            Repo.bindManually(app.appKey, installed)
+                            onBack()
+                        },
+                        modifier = Modifier.height(44.dp),
+                        border = BorderStroke(2.dp, Color.Black),
+                    ) {
+                        TextMMD("Link", fontSize = 14.sp)
+                    }
+                }
+                DottedDivider(Modifier.padding(start = 16.dp))
+            }
+        }
     }
 }

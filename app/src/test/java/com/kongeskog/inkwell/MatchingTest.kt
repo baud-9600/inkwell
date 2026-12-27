@@ -122,6 +122,13 @@ class MatchingTest {
         assertEquals("GitHub", ghUpdate!!.sourceLabel)
         assertEquals("1.4.0", ghUpdate.availableVersion)
 
+        // Label-matched local build at same version with differing GitHub SHA must NOT false-prompt
+        val ghSameVerDiffSha = ResolvedApk("https://example.com/k.apk", "1.3.0", sha256 = "f".repeat(64), sourceLabel = "GitHub")
+        assertNull(Installed.checkAppUpdate(ghApp, ghBinding, ghSameVerDiffSha))
+
+        // Install-matched app at same version with new GitHub SHA DOES detect hotfix rebuild
+        assertNotNull(Installed.checkAppUpdate(ghApp, ghBinding.copy(linkedBy = "install"), ghSameVerDiffSha))
+
         val fdApp = fakeApp(21, "Notes", "https://f-droid.org/packages/org.fossify.notes/", "1.6.0")
         val fdBinding = AppBinding("forum:21", "org.fossify.notes", "1.6.0", 12L, "b".repeat(64), "fdroid_id")
         val fdResolved = ResolvedApk("https://f-droid.org/repo/org.fossify.notes_13.apk", "1.7.0", versionCode = 13L, sourceLabel = "F-Droid")

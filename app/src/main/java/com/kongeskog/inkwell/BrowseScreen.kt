@@ -1,13 +1,11 @@
 package com.kongeskog.inkwell
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,9 +24,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,59 +53,31 @@ import androidx.compose.ui.unit.sp
 import com.mudita.mmd.components.bottom_sheet.ModalBottomSheetMMD
 import com.mudita.mmd.components.bottom_sheet.rememberModalBottomSheetMMDState
 import com.mudita.mmd.components.buttons.ButtonMMD
-import com.mudita.mmd.components.buttons.OutlinedButtonMMD
-import com.mudita.mmd.components.chips.FilterChipMMD
 import com.mudita.mmd.components.radio_button.RadioButtonMMD
 import com.mudita.mmd.components.text.TextMMD
 
 @Composable
-fun BrowseTab(
+fun HomeTab(
     listState: LazyListState,
-    filter: BrowseFilter,
-    onFilterChange: (BrowseFilter) -> Unit,
     onOpenApp: (CatalogApp) -> Unit,
 ) {
-    var sortSheetOpen by remember { mutableStateOf(false) }
-
     val allApps = Repo.catalog
     val bindings = Repo.bindings
     val updates = Repo.updates
     val showIcons = Repo.settings.showIconsInBrowse
+    val sort = Repo.filter.sort
 
-    val filtered = remember(allApps, filter) {
-        filterAndSort(allApps, "", filter, categoryFilter = null)
+    val apps = remember(allApps, sort) {
+        filterAndSort(allApps, "", BrowseFilter(sort = sort), categoryFilter = null)
     }
 
-    LaunchedEffect(filter) {
+    LaunchedEffect(sort) {
         if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
             listState.scrollToItem(0)
         }
     }
 
     Column(Modifier.fillMaxSize()) {
-        // Single-line compact filter & sort bar (stable width, zero reflow).
-        FilterBar(
-            filter = filter,
-            onFilterChange = onFilterChange,
-            onOpenSort = { sortSheetOpen = true },
-        )
-
-        // Quiet offline or loading banner when catalog already exists on disk.
-        val fetchedAt = Repo.catalogFetchedAt
-        when {
-            Repo.catalogLoading && allApps.isNotEmpty() -> {
-                StatusStrip(Repo.catalogProgress.ifBlank { "Refreshing catalog…" })
-            }
-            Repo.offline && allApps.isNotEmpty() && fetchedAt != null -> {
-                StatusStrip("Offline — cached catalog (${formatAge(fetchedAt)})")
-            }
-            Repo.catalogError != null && allApps.isNotEmpty() -> {
-                StatusStrip("${Repo.catalogError} · showing cached catalog")
-            }
-        }
-
-        SolidDivider(thickness = 1.dp)
-
         when {
             allApps.isEmpty() && Repo.catalogLoading -> {
                 CenteredState(
@@ -124,19 +94,17 @@ fun BrowseTab(
                     onAction = { Repo.refreshCatalog() },
                 )
             }
-            filtered.isEmpty() -> {
+            apps.isEmpty() -> {
                 CenteredState(
-                    text = "No apps match your filters",
+                    text = "No apps loaded yet.",
                     modifier = Modifier.weight(1f),
-                    actionLabel = if (filter.hasActiveToggle) "Clear filters" else null,
-                    onAction = {
-                        onFilterChange(filter.copy(mmdOnly = false, directOnly = false, ossOnly = false))
-                    },
+                    actionLabel = "Refresh catalog",
+                    onAction = { Repo.refreshCatalog() },
                 )
             }
             else -> {
                 ScrollList(Modifier.weight(1f), state = listState) {
-                    items(filtered, key = { it.appKey }) { app ->
+                    items(apps, key = { it.appKey }) { app ->
                         AppListRow(
                             app = app,
                             isInstalled = app.appKey in bindings,
@@ -150,23 +118,12 @@ fun BrowseTab(
             }
         }
     }
-
-    if (sortSheetOpen) {
-        SortBottomSheet(
-            selected = filter.sort,
-            onSelect = {
-                onFilterChange(filter.copy(sort = it))
-                sortSheetOpen = false
-            },
-            onDismiss = { sortSheetOpen = false },
-        )
-    }
 }
 
 /**
- * Condensed E Ink search screen: replaces both TopAppBar and TabRow with a single 56dp
- * search header, tight 42dp filter strip, and 60dp equal-height 2-line result rows so
- * 4+ results remain visible even with the soft keyboard open on 480×800.
+ * Single-bar condensed E Ink search screen: one 56dp header combining Back, the search input,
+ * and the Filter & Sort button directly beside the input, followed straight by 60dp equal-height
+ * 2-line result rows so 5+ results remain visible even with the soft keyboard open on 480×800.
  */
 @Composable
 fun CondensedSearchScreen(
@@ -182,7 +139,7 @@ fun CondensedSearchScreen(
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
-    var sortSheetOpen by remember { mutableStateOf(false) }
+    var filterSheetOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(autoFocus) {
         if (autoFocus) {
@@ -215,7 +172,7 @@ fun CondensedSearchScreen(
             .background(Color.White)
             .imePadding(),
     ) {
-        // Single 56dp search-focused top bar (replaces InkAppBar + InkTabRow)
+        // Single 56dp search + filter bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -306,26 +263,31 @@ fun CondensedSearchScreen(
                 }
             }
 
-            TextMMD(
-                text = filtered.size.toString(),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.padding(start = 8.dp),
-            )
-        }
+            Spacer(Modifier.width(8.dp))
 
-        // Tight single-line monochrome filter + sort row (42dp)
-        CompactFilterBar(
-            filter = filter,
-            onFilterChange = onFilterChange,
-            onOpenSort = {
-                focus.clearFocus()
-                keyboard?.hide()
-                sortSheetOpen = true
-            },
-        )
+            val filterShape = RoundedCornerShape(10.dp)
+            val filterActive = filter.isNonDefault
+            Box(
+                modifier = Modifier
+                    .size(width = 44.dp, height = 40.dp)
+                    .clip(filterShape)
+                    .background(if (filterActive) Color.Black else Color.White)
+                    .border(2.dp, Color.Black, filterShape)
+                    .clickable {
+                        focus.clearFocus()
+                        keyboard?.hide()
+                        filterSheetOpen = true
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Tune,
+                    contentDescription = "Filter and sort",
+                    tint = if (filterActive) Color.White else Color.Black,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
 
         SolidDivider(thickness = 1.dp)
 
@@ -341,10 +303,10 @@ fun CondensedSearchScreen(
                 CenteredState(
                     text = if (query.isNotBlank()) "No apps match \"$query\"" else "No apps match your filters",
                     modifier = Modifier.weight(1f),
-                    actionLabel = if (filter.hasActiveToggle || query.isNotBlank()) "Clear search" else null,
+                    actionLabel = if (filter.isNonDefault || query.isNotBlank()) "Clear search" else null,
                     onAction = {
                         onQueryChange("")
-                        onFilterChange(filter.copy(mmdOnly = false, directOnly = false, ossOnly = false))
+                        onFilterChange(BrowseFilter())
                     },
                 )
             }
@@ -369,103 +331,154 @@ fun CondensedSearchScreen(
         }
     }
 
-    if (sortSheetOpen) {
-        SortBottomSheet(
-            selected = filter.sort,
-            onSelect = {
-                onFilterChange(filter.copy(sort = it))
-                sortSheetOpen = false
-            },
-            onDismiss = { sortSheetOpen = false },
+    if (filterSheetOpen) {
+        FilterAndSortBottomSheet(
+            filter = filter,
+            onFilterChange = onFilterChange,
+            onDismiss = { filterSheetOpen = false },
         )
     }
 }
 
 @Composable
-private fun CompactFilterBar(
-    filter: BrowseFilter,
-    onFilterChange: (BrowseFilter) -> Unit,
-    onOpenSort: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(42.dp)
-            .background(Color.White)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        CompactFilterPill(
-            label = "MMD",
-            selected = filter.mmdOnly,
-            onClick = { onFilterChange(filter.copy(mmdOnly = !filter.mmdOnly)) },
-        )
-        CompactFilterPill(
-            label = "Direct",
-            selected = filter.directOnly,
-            onClick = { onFilterChange(filter.copy(directOnly = !filter.directOnly)) },
-        )
-        CompactFilterPill(
-            label = "OSS",
-            selected = filter.ossOnly,
-            onClick = { onFilterChange(filter.copy(ossOnly = !filter.ossOnly)) },
-        )
-        Spacer(Modifier.weight(1f))
-        val sortShape = RoundedCornerShape(8.dp)
-        Row(
-            modifier = Modifier
-                .height(34.dp)
-                .clip(sortShape)
-                .background(Color.White)
-                .border(2.dp, Color.Black, sortShape)
-                .clickable(onClick = onOpenSort)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Outlined.Sort,
-                contentDescription = "Sort",
-                tint = Color.Black,
-                modifier = Modifier.size(15.dp),
-            )
-            TextMMD(
-                text = "Sort",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-    }
-}
-
-@Composable
-private fun CompactFilterPill(
+private fun FilterTogglePill(
     label: String,
     selected: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(16.dp)
     Box(
-        modifier = Modifier
-            .height(34.dp)
+        modifier = modifier
+            .height(40.dp)
             .clip(shape)
             .background(if (selected) Color.Black else Color.White)
             .border(2.dp, Color.Black, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         TextMMD(
             text = label,
             color = if (selected) Color.White else Color.Black,
-            fontSize = 13.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             softWrap = false,
         )
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun FilterAndSortBottomSheet(
+    filter: BrowseFilter,
+    onFilterChange: (BrowseFilter) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetMMDState(skipPartiallyExpanded = true)
+    ModalBottomSheetMMD(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                TextMMD(
+                    text = "Filter & sort",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                if (filter.isNonDefault) {
+                    Box(
+                        modifier = Modifier
+                            .height(40.dp)
+                            .clickable { onFilterChange(BrowseFilter()) }
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TextMMD(
+                            text = "Reset",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterTogglePill(
+                    label = "MMD",
+                    selected = filter.mmdOnly,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onFilterChange(filter.copy(mmdOnly = !filter.mmdOnly)) },
+                )
+                FilterTogglePill(
+                    label = "Direct",
+                    selected = filter.directOnly,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onFilterChange(filter.copy(directOnly = !filter.directOnly)) },
+                )
+                FilterTogglePill(
+                    label = "OSS",
+                    selected = filter.ossOnly,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onFilterChange(filter.copy(ossOnly = !filter.ossOnly)) },
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+            SolidDivider(thickness = 1.dp)
+            Spacer(Modifier.height(10.dp))
+
+            TextMMD(
+                text = "Sort by",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.height(4.dp))
+
+            SortOption.entries.forEach { option ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .clickable { onFilterChange(filter.copy(sort = option)) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButtonMMD(
+                        selected = option == filter.sort,
+                        onClick = { onFilterChange(filter.copy(sort = option)) },
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    TextMMD(
+                        text = option.label,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (option == filter.sort) FontWeight.Bold else FontWeight.Medium,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            ButtonMMD(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+            ) {
+                TextMMD("Done", style = MaterialTheme.typography.labelLarge)
+            }
+            Spacer(Modifier.height(12.dp))
+        }
     }
 }
 
@@ -609,41 +622,33 @@ fun CategoryDetailScreen(
     onBack: () -> Unit,
     onOpenApp: (CatalogApp) -> Unit,
 ) {
-    var filter by remember(categoryKey) { mutableStateOf(BrowseFilter()) }
-    var sortSheetOpen by remember { mutableStateOf(false) }
     val listState = remember(categoryKey) { LazyListState() }
 
     val allApps = Repo.catalog
     val bindings = Repo.bindings
     val updates = Repo.updates
     val showIcons = Repo.settings.showIconsInBrowse
+    val sort = Repo.filter.sort
 
-    val filtered = remember(allApps, categoryKey, filter) {
-        filterAndSort(allApps, "", filter, categoryFilter = categoryKey)
+    val apps = remember(allApps, categoryKey, sort) {
+        filterAndSort(allApps, "", BrowseFilter(sort = sort), categoryFilter = categoryKey)
     }
 
     Column(Modifier.fillMaxSize()) {
         InkAppBar(
-            title = "${CategoryMeta.displayName(categoryKey)} (${filtered.size})",
+            title = "${CategoryMeta.displayName(categoryKey)} (${apps.size})",
             onBack = onBack,
         )
-        FilterBar(
-            filter = filter,
-            onFilterChange = { filter = it },
-            onOpenSort = { sortSheetOpen = true },
-        )
-        SolidDivider(thickness = 1.dp)
+        SolidDivider(thickness = 2.dp)
 
-        if (filtered.isEmpty()) {
+        if (apps.isEmpty()) {
             CenteredState(
-                text = "No apps in this category match your filters.",
+                text = "No apps in this category.",
                 modifier = Modifier.weight(1f),
-                actionLabel = if (filter.hasActiveToggle) "Clear filters" else null,
-                onAction = { filter = filter.copy(mmdOnly = false, directOnly = false, ossOnly = false) },
             )
         } else {
             ScrollList(Modifier.weight(1f), state = listState) {
-                items(filtered, key = { it.appKey }) { app ->
+                items(apps, key = { it.appKey }) { app ->
                     AppListRow(
                         app = app,
                         isInstalled = app.appKey in bindings,
@@ -655,72 +660,6 @@ fun CategoryDetailScreen(
                 }
             }
         }
-    }
-
-    if (sortSheetOpen) {
-        SortBottomSheet(
-            selected = filter.sort,
-            onSelect = {
-                filter = filter.copy(sort = it)
-                sortSheetOpen = false
-            },
-            onDismiss = { sortSheetOpen = false },
-        )
-    }
-}
-
-@Composable
-private fun FilterBar(
-    filter: BrowseFilter,
-    onFilterChange: (BrowseFilter) -> Unit,
-    onOpenSort: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        FilterChipMMD(
-            selected = filter.mmdOnly,
-            onClick = { onFilterChange(filter.copy(mmdOnly = !filter.mmdOnly)) },
-            label = { TextMMD("MMD", fontSize = 13.sp, maxLines = 1, softWrap = false) },
-        )
-        FilterChipMMD(
-            selected = filter.directOnly,
-            onClick = { onFilterChange(filter.copy(directOnly = !filter.directOnly)) },
-            label = { TextMMD("Direct", fontSize = 13.sp, maxLines = 1, softWrap = false) },
-        )
-        FilterChipMMD(
-            selected = filter.ossOnly,
-            onClick = { onFilterChange(filter.copy(ossOnly = !filter.ossOnly)) },
-            label = { TextMMD("OSS", fontSize = 13.sp, maxLines = 1, softWrap = false) },
-        )
-        Spacer(Modifier.weight(1f))
-        OutlinedButtonMMD(
-            onClick = onOpenSort,
-            modifier = Modifier.height(40.dp),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-            border = BorderStroke(2.dp, Color.Black),
-        ) {
-            Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = "Sort", modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-            TextMMD("Sort", fontSize = 13.sp, maxLines = 1, softWrap = false)
-        }
-    }
-}
-
-@Composable
-private fun StatusStrip(text: String) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .border(1.dp, Color.Black, RoundedCornerShape(4.dp))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-    ) {
-        TextMMD(text = text, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -861,60 +800,6 @@ private fun CategoryRow(
     }
 }
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-private fun SortBottomSheet(
-    selected: SortOption,
-    onSelect: (SortOption) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val sheetState = rememberModalBottomSheetMMDState(skipPartiallyExpanded = true)
-    ModalBottomSheetMMD(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-        ) {
-            TextMMD(
-                text = "Sort apps",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(Modifier.height(6.dp))
-            SortOption.entries.forEach { option ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .clickable { onSelect(option) },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButtonMMD(
-                        selected = option == selected,
-                        onClick = { onSelect(option) },
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    TextMMD(
-                        text = option.label,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = if (option == selected) FontWeight.Bold else FontWeight.Medium,
-                    )
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            ButtonMMD(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-            ) {
-                TextMMD("Cancel", style = MaterialTheme.typography.labelLarge)
-            }
-            Spacer(Modifier.height(12.dp))
-        }
-    }
-}
-
 internal fun searchMatchRank(app: CatalogApp, queryLower: String): Int {
     val name = app.name.lowercase()
     return when {
@@ -948,11 +833,13 @@ internal fun filterAndSort(
     }
 
     val baseComparator: Comparator<CatalogApp> = when (filter.sort) {
+        SortOption.RECENTLY_UPDATED -> compareByDescending<CatalogApp> {
+            maxOf(it.versionUpdatedAt.orEmpty(), it.updatedAt, it.createdAt)
+        }.thenByDescending { it.communityAverage ?: -1.0 }
+            .thenBy { it.name.lowercase() }
         SortOption.TOP_RATED -> compareByDescending<CatalogApp> { it.communityAverage ?: -1.0 }
             .thenByDescending { it.communityCount }
             .thenByDescending { it.views }
-            .thenBy { it.name.lowercase() }
-        SortOption.NEWEST -> compareByDescending<CatalogApp> { it.versionUpdatedAt ?: it.updatedAt.ifBlank { it.createdAt } }
             .thenBy { it.name.lowercase() }
         SortOption.MOST_RATED -> compareByDescending<CatalogApp> { it.communityCount }
             .thenByDescending { it.communityAverage ?: -1.0 }

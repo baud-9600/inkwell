@@ -30,6 +30,8 @@ class Store(private val root: File) : EtagStore {
     private val hashesFile get() = File(root, "apk_hashes.json")
     private val customReposFile get() = File(root, "custom_repos.json")
     private val settingsFile get() = File(root, "settings.json")
+    private val filterFile get() = File(root, "filter.json")
+    private val autoCheckFile get() = File(root, "auto_check.json")
     private val etagsFile get() = File(root, "etags.json")
     private val permsFile get() = File(root, "scanned_perms.json")
 
@@ -184,6 +186,7 @@ class Store(private val root: File) : EtagStore {
         val obj = JSONObject()
             .put("githubToken", s.githubToken)
             .put("checkGithubDirectly", s.checkGithubDirectly)
+            .put("autoUpdate", s.autoUpdate)
             .put("deleteApkAfterInstall", s.deleteApkAfterInstall)
             .put("showIconsInBrowse", s.showIconsInBrowse)
             .put("useGitHubIndex", s.useGitHubIndex)
@@ -197,6 +200,7 @@ class Store(private val root: File) : EtagStore {
         AppSettings(
             githubToken = o.optString("githubToken", ""),
             checkGithubDirectly = o.optBoolean("checkGithubDirectly", true),
+            autoUpdate = o.optBoolean("autoUpdate", false),
             deleteApkAfterInstall = o.optBoolean("deleteApkAfterInstall", true),
             showIconsInBrowse = o.optBoolean("showIconsInBrowse", true),
             useGitHubIndex = o.optBoolean("useGitHubIndex", true),
@@ -205,6 +209,46 @@ class Store(private val root: File) : EtagStore {
         )
     } catch (_: Exception) {
         AppSettings()
+    }
+
+    fun writeLastAutoCheckAt(epochMs: Long) {
+        writeAtomic(autoCheckFile, JSONObject().put("at", epochMs).toString())
+    }
+
+    fun readLastAutoCheckAt(): Long = try {
+        val raw = readTextOrNull(autoCheckFile) ?: return 0L
+        JSONObject(raw).optLong("at", 0L)
+    } catch (_: Exception) {
+        0L
+    }
+
+    // ---- Persisted filter & sort ----
+
+    fun writeFilter(f: BrowseFilter) {
+        val obj = JSONObject()
+            .put("mmdOnly", f.mmdOnly)
+            .put("directOnly", f.directOnly)
+            .put("ossOnly", f.ossOnly)
+            .put("sort", f.sort.name)
+        writeAtomic(filterFile, obj.toString())
+    }
+
+    fun readFilter(): BrowseFilter = try {
+        val raw = readTextOrNull(filterFile) ?: return BrowseFilter()
+        val o = JSONObject(raw)
+        val sortName = o.optString("sort", SortOption.RECENTLY_UPDATED.name)
+        val sort = when (sortName) {
+            "NEWEST" -> SortOption.RECENTLY_UPDATED
+            else -> SortOption.entries.firstOrNull { it.name == sortName } ?: SortOption.RECENTLY_UPDATED
+        }
+        BrowseFilter(
+            mmdOnly = o.optBoolean("mmdOnly", false),
+            directOnly = o.optBoolean("directOnly", false),
+            ossOnly = o.optBoolean("ossOnly", false),
+            sort = sort,
+        )
+    } catch (_: Exception) {
+        BrowseFilter()
     }
 
     // ---- Scanned APK permissions cache (keyed by appKey) ----
