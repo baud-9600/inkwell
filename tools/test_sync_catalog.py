@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""Unit tests for tools/sync_catalog.py."""
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sync_catalog as sc  # noqa: E402
+
+
+class SyncCatalogTest(unittest.TestCase):
+    def _sample_forum_topics_and_reviews(self):
+        cat_root = {
+            "topic_list": {
+                "more_topics_url": "/c/sideloaded-apps-ranking/28?order=created&page=1",
+                "topics": [
+                    {
+                        "id": 1001,
+                        "slug": "calm-qr",
+                        "title": "Calm QR",
+                        "views": 900,
+                        "posts_count": 20,
+                        "like_count": 30,
+                        "created_at": "2026-09-01T00:00:00Z",
+                        "apk_app_name": "Calm QR",
+                        "apk_app_category": "utilities",
+                        "apk_community_average": 4.9,
+                        "apk_community_plain_average": 4.95,
+                        "apk_community_count": 15,
+                        "apk_author_is_developer": True,
+                        "apk_mmd_dedicated": True,
+                    },
+                    {
+                        "id": 1002,
+                        "slug": "broken-app",
+                        "title": "Broken App",
+                        "views": 50,
+                        "posts_count": 2,
+                        "like_count": 1,
+                        "created_at": "2026-09-02T00:00:00Z",
+                    },
+                ],
+            }
+        }
+        rev_root = {
+            "total_count": 3,
+            "reviews": [
+                {
+                    "id": 10,
+                    "topic_id": 1001,
+                    "username": "kongeskog",
+                    "app_name": "Calm QR",
+                    "app_category": "utilities",
+                    "apk_link": "https://github.com/kongeskog/calm-qr/releases/download/v1.0.0/calm-qr.apk",
+                    "apk_version": "1.0.0",
+                    "author_rating": 5,
+                    "app_description": "Offline QR scanner.",
+                    "known_issues": "",
+                    "screenshot_urls": [],
+                    "apk_checksum": "A" * 64,
+                    "community_average": 4.9,
+                    "community_count": 15,
+                    "author_is_developer": True,
+                    "mmd_dedicated": True,
+                    "created_at": "2026-09-01T00:00:00Z",
+                    "updated_at": "2026-10-01T00:00:00Z",
+                },
+                {
+                    "id": 11,
+                    "topic_id": 1002,
+                    "username": "someone",
+                    "app_name": "Broken App",
+                    "app_category": "other",
+                    "apk_link": "https://example.com/dead.apk",
+                    "apk_version": "0.1",
+                    "app_description": "Old dead listing",
+                    "known_issues": "",
+                    "screenshot_urls": [],
+                    "apk_checksum": "",
+                    "created_at": "2026-09-02T00:00:00Z",
+                    "updated_at": "2026-09-02T00:00:00Z",
+                },
+                {
+                    "id": 12,
+                    "topic_id": 9999,
+                    "username": "ghost",
+                    "app_name": "Deleted Topic",
+                    "app_category": "utilities",
+                    "apk_link": "https://example.com/deleted.apk",
+                    "apk_version": "1.0",
+                    "app_description": "Should be filtered out",
+                    "created_at": "2026-08-01T00:00:00Z",
+                    "updated_at": "2026-08-01T00:00:00Z",
+                },
+            ],
+        }
+        topics, more = sc.parse_category_page(cat_root)
+        reviews, total = sc.parse_reviews_page(rev_root)
+        self.assertEqual(more, "/c/sideloaded-apps-ranking/28?order=created&page=1")
+        self.assertEqual(total, 3)
+        return sc.join_forum_catalog(topics, reviews)
+
+    def test_join_filters_dead_topics_and_normalizes_checksum(self):
+        forum_apps = self._sample_forum_topics_and_reviews()
+        self.assertEqual(len(forum_apps), 2)
+        calm = next(a for a in forum_apps if a["topicId"] == 1001)
+        self.assertEqual(calm["appKey"], "forum:1001")
+        self.assertEqual(calm["apkChecksum"], "a" * 64)
+        broken = next(a for a in forum_apps if a["topicId"] == 1002)
+        self.assertIsNone(broken["apkChecksum"])
+
+    def test_merge_adds_curated_applies_overrides_and_excludes(self):
+        forum_apps = self._sample_forum_topics_and_reviews()
+        extra_config = {
+            "schema_version": 1,
+            "apps": [
+                {
+                    "id": "my-fork",
+                    "name": "My Independent App",
+                    "category": "Music",
+                    "apk_link": "https://github.com/kongeskog/ferry/releases",
+                    "description": "Independent E Ink music player.",
+                    "mmd_dedicated": True,
+                    "package_name": "com.kongeskog.ferry",
+                }
+            ],
+            "overrides": {
+                "1001": {
+                    "apk_version": "1.2.0",
+                    "known_issues": "None",
+                }
+            },
+            "exclude_topic_ids": [1002],
+        }
+        merged, forum_count, curated_count = sc.merge_catalog(
+            forum_apps=forum_apps,
+            extra_config=extra_config,
+            now_iso="2026-12-27T00:00:00Z",
+            resolve_online=False,
+        )
+        self.assertEqual(forum_count, 1)
+        self.assertEqual(curated_count, 1)
+        self.assertEqual(len(merged), 2)
+
+        calm = next(a for a in merged if a["appKey"] == "forum:1001")
+        self.assertEqual(calm["apkVersion"], "1.2.0")
+        self.assertEqual(calm["knownIssues"], "None")
+        self.assertFalse(calm["isCurated"])
+
+        curated = next(a for a in merged if a["appKey"] == "curated:my-fork")
+        self.assertTrue(curated["isCurated"])
+        self.assertEqual(curated["sourceOrigin"], "curated")
+        self.assertEqual(curated["category"], "music")
+        self.assertEqual(curated["username"], "kongeskog")
+        self.assertEqual(curated["packageNameHint"], "com.kongeskog.ferry")
+        self.assertEqual(curated["homepageUrl"], "https://github.com/kongeskog/ferry")
+
+    def test_replaces_topic_id_swaps_forum_entry(self):
+        forum_apps = self._sample_forum_topics_and_reviews()
+        extra_config = {
+            "apps": [
+                {
+                    "id": "better-app",
+                    "name": "Better Replacement",
+                    "category": "utilities",
+                    "apk_link": "https://example.com/better.apk",
+                    "replaces_topic_id": 1002,
+                }
+            ]
+        }
+        merged, forum_count, curated_count = sc.merge_catalog(
+            forum_apps=forum_apps,
+            extra_config=extra_config,
+            now_iso="2026-12-27T00:00:00Z",
+            resolve_online=False,
+        )
+        self.assertEqual(forum_count, 1)
+        self.assertEqual(curated_count, 1)
+        self.assertFalse(any(a["topicId"] == 1002 for a in merged))
+
+    def test_pick_best_apk_asset_prefers_arm64_release(self):
+        assets = [
+            {"name": "app-x86_64-release.apk", "browser_download_url": "https://x/1.apk"},
+            {"name": "app-armeabi-v7a-release.apk", "browser_download_url": "https://x/2.apk"},
+            {"name": "app-arm64-v8a-debug.apk", "browser_download_url": "https://x/3.apk"},
+            {"name": "app-universal-release.apk", "browser_download_url": "https://x/4.apk"},
+            {"name": "app-arm64-v8a-release.apk", "browser_download_url": "https://x/5.apk"},
+            {"name": "notes.txt", "browser_download_url": "https://x/notes.txt"},
+        ]
+        best = sc.pick_best_apk_asset(assets)
+        self.assertIsNotNone(best)
+        self.assertEqual(best["name"], "app-arm64-v8a-release.apk")
+
+    def test_cli_skip_forum_reuses_previous_and_detects_no_change(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            prev = root / "prev.json"
+            extra = root / "extra.json"
+            out = root / "out"
+
+            forum_apps = self._sample_forum_topics_and_reviews()
+            prev.write_text(json.dumps({
+                "schema_version": 1,
+                "generated_at": "2026-12-26T00:00:00Z",
+                "apps": forum_apps,
+            }), encoding="utf-8")
+            extra.write_text(json.dumps({
+                "schema_version": 1,
+                "apps": [],
+                "overrides": {},
+                "exclude_topic_ids": [],
+            }), encoding="utf-8")
+
+            rc = sc.main([
+                "--extra", str(extra),
+                "--previous", str(prev),
+                "--out", str(out),
+                "--skip-forum",
+                "--offline-curated",
+            ])
+            self.assertEqual(rc, 0)
+            summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+            self.assertFalse(summary["apps_changed"])
+            self.assertEqual(summary["stats"]["total_apps"], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

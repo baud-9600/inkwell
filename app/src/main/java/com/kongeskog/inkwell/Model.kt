@@ -1,0 +1,293 @@
+package com.kongeskog.inkwell
+
+import java.net.URI
+
+/** Deterministic classification of an app's download/source URL. */
+sealed interface InstallSource {
+    data class DirectApk(
+        val url: String,
+        val githubRepo: String? = null,
+        val codebergRepo: String? = null,
+        val fdroidPackageId: String? = null,
+    ) : InstallSource
+
+    data class GitHubRelease(
+        val owner: String,
+        val repo: String,
+        val tagHint: String? = null,
+    ) : InstallSource {
+        val repoSlug: String get() = "$owner/$repo"
+    }
+
+    data class FDroidPackage(val packageId: String) : InstallSource
+
+    data class CodebergRelease(
+        val owner: String,
+        val repo: String,
+        val tagHint: String? = null,
+    ) : InstallSource {
+        val repoSlug: String get() = "$owner/$repo"
+    }
+
+    data class ExternalWeb(
+        val url: String,
+        val playPackageId: String? = null,
+    ) : InstallSource
+
+    val installableDirectly: Boolean
+        get() = this !is ExternalWeb
+
+    val isOpenSource: Boolean
+        get() = when (this) {
+            is GitHubRelease, is FDroidPackage, is CodebergRelease -> true
+            is DirectApk -> githubRepo != null || codebergRepo != null || fdroidPackageId != null
+            is ExternalWeb -> false
+        }
+
+    val githubRepoSlug: String?
+        get() = when (this) {
+            is GitHubRelease -> repoSlug
+            is DirectApk -> githubRepo
+            else -> null
+        }
+
+    val codebergRepoSlug: String?
+        get() = when (this) {
+            is CodebergRelease -> repoSlug
+            is DirectApk -> codebergRepo
+            else -> null
+        }
+
+    val knownPackageId: String?
+        get() = when (this) {
+            is FDroidPackage -> packageId
+            is DirectApk -> fdroidPackageId
+            is ExternalWeb -> playPackageId
+            else -> null
+        }
+
+    val hostLabel: String
+        get() = when (this) {
+            is GitHubRelease -> "github.com/$owner/$repo"
+            is CodebergRelease -> "codeberg.org/$owner/$repo"
+            is FDroidPackage -> "f-droid.org ($packageId)"
+            is DirectApk -> when {
+                githubRepo != null -> "github.com/$githubRepo"
+                codebergRepo != null -> "codeberg.org/$codebergRepo"
+                fdroidPackageId != null -> "f-droid.org ($fdroidPackageId)"
+                else -> extractHost(url)
+            }
+            is ExternalWeb -> extractHost(url)
+        }
+}
+
+private fun extractHost(url: String): String = try {
+    URI(url).host?.removePrefix("www.")?.ifBlank { url } ?: url
+} catch (_: Exception) {
+    url
+}
+
+/** Unified app listing (from Mudita Forum catalog or user-added custom GitHub repo). */
+data class CatalogApp(
+    val appKey: String,
+    val topicId: Int?,
+    val reviewId: Int?,
+    val slug: String,
+    val name: String,
+    val category: String,
+    val apkLink: String,
+    val apkVersion: String,
+    val apkChecksum: String?,
+    val description: String,
+    val knownIssues: String,
+    val screenshotUrls: List<String>,
+    val iconUrl: String?,
+    val inkappsUrl: String?,
+    val username: String,
+    val authorRating: Int?,
+    val communityAverage: Double?,
+    val communityPlainAverage: Double?,
+    val communityCount: Int,
+    val authorIsDeveloper: Boolean,
+    val mmdDedicated: Boolean,
+    val views: Int,
+    val postsCount: Int,
+    val likeCount: Int,
+    val createdAt: String,
+    val updatedAt: String,
+    val versionUpdatedAt: String?,
+    val lastAccessDate: String?,
+    val isCustom: Boolean = false,
+    val isCurated: Boolean = false,
+    val packageNameHint: String? = null,
+    val homepageUrl: String? = null,
+) {
+    val source: InstallSource get() = Resolver.classify(apkLink)
+
+    val forumUrl: String?
+        get() = topicId?.let { id ->
+            val s = slug.ifBlank { "topic" }
+            "https://forum.mudita.com/t/$s/$id"
+        }
+
+    val effectiveRating: Double?
+        get() = communityAverage ?: communityPlainAverage ?: authorRating?.toDouble()
+
+    val displayCategory: String
+        get() = CategoryMeta.displayName(category)
+
+    val isOnInkApps: Boolean
+        get() = !inkappsUrl.isNullOrBlank()
+}
+
+/** Verification status attached to a forum topic's APK link. */
+data class TopicVerification(
+    val availabilityStatus: String,
+    val consistencyStatus: String,
+    val linkType: String,
+    val lastCheckedAt: String?,
+    val availabilityDescription: String,
+    val consistencyDescription: String,
+)
+
+/** A single post from a community app forum topic. */
+data class ReviewPost(
+    val id: Int,
+    val postNumber: Int,
+    val username: String,
+    val createdAt: String,
+    val body: String,
+    val reviewedVersion: String?,
+    val rating: Int?,
+    val isAuthorReview: Boolean,
+    val isUpdateLog: Boolean,
+)
+
+/** On-demand topic detail fetched from /t/<topicId>.json. */
+data class TopicDetail(
+    val topicId: Int,
+    val verification: TopicVerification?,
+    val posts: List<ReviewPost>,
+    val streamIds: List<Int>,
+)
+
+/** A concrete downloadable APK resolved from a direct URL, GitHub, F-Droid, or Codeberg. */
+data class ResolvedApk(
+    val downloadUrl: String,
+    val versionName: String,
+    val versionCode: Long? = null,
+    val sha256: String? = null,
+    val sizeBytes: Long? = null,
+    val releaseNotes: String = "",
+    val sourceLabel: String,
+    val packageNameHint: String? = null,
+    val assetName: String? = null,
+)
+
+/** Binding between a catalog app (forum or custom) and an installed Android package. */
+data class AppBinding(
+    val appKey: String,
+    val packageName: String,
+    val installedVersionName: String,
+    val installedVersionCode: Long,
+    val installedSha256: String,
+    val linkedBy: String, // "install" | "sha256" | "fdroid_id" | "play_id" | "label" | "manual"
+    val ignoredVersion: String? = null,
+)
+
+/** Pure model representing a locally installed user app. */
+data class InstalledAppInfo(
+    val packageName: String,
+    val label: String,
+    val versionName: String,
+    val versionCode: Long,
+    val sourceDir: String,
+    val lastUpdateTime: Long,
+    val sha256: String,
+    val permissions: List<String>,
+)
+
+/** Detected update for a bound installed app. */
+data class UpdateCandidate(
+    val appKey: String,
+    val packageName: String,
+    val installedVersion: String,
+    val availableVersion: String,
+    val sourceLabel: String,
+    val resolved: ResolvedApk? = null,
+)
+
+/** User-added custom GitHub repository (Obtainium-lite). */
+data class CustomRepo(
+    val owner: String,
+    val repo: String,
+    val addedAt: Long,
+) {
+    val slug: String get() = "$owner/$repo"
+    val appKey: String get() = "custom:${owner.lowercase()}/${repo.lowercase()}"
+}
+
+/** Local app preferences. */
+data class AppSettings(
+    val githubToken: String = "",
+    val checkGithubDirectly: Boolean = true,
+    val deleteApkAfterInstall: Boolean = true,
+    val showIconsInBrowse: Boolean = true,
+    val useGitHubIndex: Boolean = true,
+    val catalogIndexUrl: String = IndexApi.DEFAULT_INDEX_URL,
+)
+
+enum class SortOption(val label: String) {
+    TOP_RATED("Top rated"),
+    NEWEST("Newest"),
+    MOST_RATED("Most rated"),
+    MOST_VIEWED("Most viewed"),
+    NAME_AZ("A–Z"),
+}
+
+data class BrowseFilter(
+    val mmdOnly: Boolean = false,
+    val directOnly: Boolean = false,
+    val ossOnly: Boolean = false,
+    val sort: SortOption = SortOption.TOP_RATED,
+) {
+    val hasActiveToggle: Boolean get() = mmdOnly || directOnly || ossOnly
+}
+
+/** Canonical category labels & ordering matching forum.mudita.com categories + Custom. */
+object CategoryMeta {
+    val orderedKeys = listOf(
+        "utilities",
+        "communication",
+        "productivity",
+        "music",
+        "navigation",
+        "health",
+        "news",
+        "weather",
+        "education",
+        "entertainment",
+        "finance",
+        "tools",
+        "other",
+        "custom",
+    )
+
+    fun displayName(raw: String): String = when (raw.trim().lowercase()) {
+        "utilities" -> "Utilities"
+        "communication" -> "Communication"
+        "productivity" -> "Productivity"
+        "music" -> "Music"
+        "navigation" -> "Navigation"
+        "health" -> "Health"
+        "news" -> "News"
+        "weather" -> "Weather"
+        "education" -> "Education"
+        "entertainment" -> "Entertainment"
+        "finance" -> "Finance"
+        "tools" -> "Tools"
+        "other", "" -> "Other"
+        "custom" -> "Custom"
+        else -> raw.trim().replaceFirstChar { it.uppercase() }
+    }
+}

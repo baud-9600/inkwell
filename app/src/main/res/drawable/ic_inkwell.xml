@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Crisp pure black-and-white inkwell & fountain pen nib emblem for E Ink. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Pure white backdrop -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M0,0h108v108h-108z" />
+    <!-- Outer rounded frame (bold monochrome stroke) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="5.5"
+        android:pathData="M24,18h60a6,6 0,0 1,6 6v60a6,6 0,0 1,-6 6h-60a6,6 0,0 1,-6 -6v-60a6,6 0,0 1,6 -6z" />
+    <!-- Fountain pen nib pointing down into the inkwell -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M54,66 L41,44 L47,30 L61,30 L67,44 Z" />
+    <!-- White nib breather hole & slit -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,44m-3.2,0a3.2,3.2 0,1 1,6.4 0a3.2,3.2 0,1 1,-6.4 0" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.4"
+        android:pathData="M54,47 L54,66" />
+    <!-- Inkwell vessel rim & base below nib -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M36,70 L72,70 M40,70 L37,80 L71,80 L68,70" />
+</vector>

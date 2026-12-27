@@ -1,0 +1,98 @@
+name: Sync Catalog Index
+
+on:
+  schedule:
+    # Daily mirror sync from forum.mudita.com Community Apps at 06:17 UTC
+    - cron: "17 6 * * *"
+  push:
+    branches: [main]
+    paths:
+      - "catalog/**"
+      - "tools/sync_catalog.py"
+      - ".github/workflows/sync-catalog.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-catalog
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Run sync script unit tests
+        run: python3 -m unittest tools/test_sync_catalog.py
+
+      - name: Fetch previous catalog branch (if present)
+        run: |
+          if git ls-remote --exit-code --heads origin catalog >/dev/null 2>&1; then
+            git fetch --depth=1 origin catalog:refs/remotes/origin/catalog
+            git show origin/catalog:index.json > prev_index.json || true
+          fi
+
+      - name: Mirror Mudita Forum & merge curated apps
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          PREV_ARG=""
+          if [ -s prev_index.json ]; then
+            PREV_ARG="--previous prev_index.json"
+          fi
+          python3 tools/sync_catalog.py \
+            --extra catalog/extra-apps.json \
+            $PREV_ARG \
+            --out dist_catalog
+
+      - name: Publish index to catalog branch
+        run: |
+          CHANGED=$(python3 -c 'import json; print("true" if json.load(open("dist_catalog/summary.json")).get("apps_changed", True) else "false")')
+          STATS=$(python3 -c 'import json; s=json.load(open("dist_catalog/summary.json"))["stats"]; print(f"{s[\"total_apps\"]} apps ({s[\"forum_apps\"]} forum, {s[\"curated_apps\"]} curated)")')
+          echo "Catalog stats: $STATS (changed=$CHANGED)"
+
+          if [ "$CHANGED" = "false" ] && git rev-parse --verify refs/remotes/origin/catalog >/dev/null 2>&1; then
+            echo "Catalog index unchanged; skipping commit."
+            exit 0
+          fi
+
+          WORKTREE="$(mktemp -d)"
+          if git rev-parse --verify refs/remotes/origin/catalog >/dev/null 2>&1; then
+            git worktree add "$WORKTREE" origin/catalog
+            git -C "$WORKTREE" checkout -B catalog
+          else
+            git worktree add --orphan -b catalog "$WORKTREE"
+          fi
+
+          cp dist_catalog/index.json "$WORKTREE/index.json"
+          cp dist_catalog/summary.json "$WORKTREE/summary.json"
+          printf '%s\n' \
+            '# InkWell Catalog Mirror (`catalog` branch)' \
+            '' \
+            'Auto-generated daily mirror of Mudita Forum Community Apps merged with curated additions from [`main:catalog/extra-apps.json`](https://github.com/kongeskog/inkwell/blob/main/catalog/extra-apps.json).' \
+            '' \
+            'Raw index URL used by InkWell:' \
+            '' \
+            '```' \
+            'https://raw.githubusercontent.com/kongeskog/inkwell/catalog/index.json' \
+            '```' \
+            '' \
+            'Do not edit files on this branch manually; edit `catalog/extra-apps.json` on `main`.' \
+            > "$WORKTREE/README.md"
+
+          cd "$WORKTREE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.json summary.json README.md
+          if git diff --cached --quiet; then
+            echo "No staged changes on catalog branch."
+            exit 0
+          fi
+          git commit -m "Sync catalog: $STATS"
+          git push origin catalog

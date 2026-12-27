@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Unit tests & Android debug build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Catalog sync unit tests
+        run: python3 -m unittest tools/test_sync_catalog.py
+
+      - name: Validate extra-apps.json
+        run: python3 -c 'import json; d=json.load(open("catalog/extra-apps.json")); assert isinstance(d.get("apps", []), list)'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Install Android SDK components
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;34.0.0" "platforms;android-35" > /dev/null
+
+      - name: Run unit tests and debug build
+        run: gradle testReleaseUnitTest :app:assembleDebug --console=plain

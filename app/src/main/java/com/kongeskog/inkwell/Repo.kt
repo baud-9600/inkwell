@@ -1,0 +1,537 @@
+package com.kongeskog.inkwell
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Central state coordinator combining Store, ForumApi, Resolver, Installed, and Installer.
+ * Offline-first: immediately serves disk-cached catalog & bindings on cold start.
+ */
+object Repo {
+    private const val STALE_CATALOG_MS = 12L * 60L * 60L * 1000L
+    private const val SELF_GITHUB_OWNER = "kongeskog"
+    private const val SELF_GITHUB_REPO = "inkwell"
+
+    private lateinit var appContext: Context
+    private lateinit var store: Store
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private var forumCatalog: List<CatalogApp> = emptyList()
+
+    var catalog by mutableStateOf<List<CatalogApp>>(emptyList())
+        private set
+    var catalogFetchedAt by mutableStateOf<Long?>(null)
+        private set
+    var catalogSourceLabel by mutableStateOf("")
+        private set
+    var catalogIndexGeneratedAt by mutableStateOf<String?>(null)
+        private set
+    var catalogLoading by mutableStateOf(false)
+        private set
+    var catalogProgress by mutableStateOf("")
+        private set
+    var catalogError by mutableStateOf<String?>(null)
+        private set
+    var offline by mutableStateOf(false)
+        private set
+
+    var installedApps by mutableStateOf<List<InstalledAppInfo>>(emptyList())
+        private set
+    var bindings by mutableStateOf<Map<String, AppBinding>>(emptyMap())
+        private set
+    var updates by mutableStateOf<Map<String, UpdateCandidate>>(emptyMap())
+        private set
+    var resolvedReleases by mutableStateOf<Map<String, ResolvedApk>>(emptyMap())
+        private set
+    var scannedPermissions by mutableStateOf<Map<String, List<String>>>(emptyMap())
+        private set
+    var topicDetails by mutableStateOf<Map<Int, TopicDetail>>(emptyMap())
+        private set
+
+    var customRepos by mutableStateOf<List<CustomRepo>>(emptyList())
+        private set
+    var settings by mutableStateOf(AppSettings())
+        private set
+
+    var checkingUpdates by mutableStateOf(false)
+        private set
+    var updateCheckStatus by mutableStateOf("")
+        private set
+
+    var selfUpdateStatus by mutableStateOf<String?>(null)
+        private set
+    var selfUpdateRelease by mutableStateOf<ResolvedApk?>(null)
+        private set
+    var auroraInstalled by mutableStateOf(false)
+        private set
+
+    fun init(context: Context) {
+        if (::appContext.isInitialized) return
+        appContext = context.applicationContext
+        store = Store(appContext.filesDir)
+        ImageCache.init(appContext)
+
+        settings = store.readSettings()
+        customRepos = store.readCustomRepos()
+        bindings = store.readBindings()
+        scannedPermissions = store.readScannedPermissions()
+        auroraInstalled = Installed.isPackageInstalled(appContext, Installer.AURORA_STORE_PKG)
+
+        store.readCatalog()?.let { stored ->
+            forumCatalog = stored.apps
+            catalogFetchedAt = stored.fetchedAt
+            catalogSourceLabel = stored.sourceLabel
+            catalogIndexGeneratedAt = stored.indexGeneratedAt
+        }
+        rebuildCatalog()
+
+        // Scan installed apps right away off the main thread.
+        rescanInstalled()
+
+        // Auto-refresh catalog on first run or when cache is stale.
+        val age = catalogFetchedAt?.let { System.currentTimeMillis() - it } ?: Long.MAX_VALUE
+        if (forumCatalog.isEmpty() || age > STALE_CATALOG_MS) {
+            refreshCatalog()
+        }
+    }
+
+    private fun rebuildCatalog() {
+        val customApps = customRepos.map { cr ->
+            val resolved = resolvedReleases[cr.appKey]
+            CatalogApp(
+                appKey = cr.appKey,
+                topicId = null,
+                reviewId = null,
+                slug = cr.repo.lowercase(),
+                name = cr.repo,
+                category = "custom",
+                apkLink = "https://github.com/${cr.owner}/${cr.repo}/releases",
+                apkVersion = resolved?.versionName.orEmpty(),
+                apkChecksum = resolved?.sha256,
+                description = resolved?.releaseNotes?.ifBlank { null }
+                    ?: "Custom GitHub repository (${cr.slug}). Tap Install or Check release to pull the latest arm64/universal APK from GitHub Releases.",
+                knownIssues = "",
+                screenshotUrls = emptyList(),
+                iconUrl = null,
+                inkappsUrl = null,
+                username = cr.owner,
+                authorRating = null,
+                communityAverage = null,
+                communityPlainAverage = null,
+                communityCount = 0,
+                authorIsDeveloper = true,
+                mmdDedicated = false,
+                views = 0,
+                postsCount = 0,
+                likeCount = 0,
+                createdAt = "",
+                updatedAt = "",
+                versionUpdatedAt = null,
+                lastAccessDate = null,
+                isCustom = true,
+            )
+        }
+        catalog = forumCatalog + customApps
+        recomputeMatchesAndUpdates()
+    }
+
+    private fun recomputeMatchesAndUpdates() {
+        if (installedApps.isNotEmpty() || bindings.isNotEmpty()) {
+            val matched = Installed.matchBindings(catalog, installedApps, bindings)
+            if (matched != bindings) {
+                bindings = matched
+                scope.launch(Dispatchers.IO) { store.writeBindings(matched.values) }
+            }
+            updates = Installed.computeUpdates(catalog, matched, resolvedReleases)
+            val bySha = matched.values.count { it.linkedBy == "sha256" }
+            val byId = matched.values.count {
+                it.linkedBy == "fdroid_id" || it.linkedBy == "play_id" || it.linkedBy == "package_id"
+            }
+            val byLabel = matched.values.count { it.linkedBy == "label" }
+            val byInstall = matched.values.count { it.linkedBy == "install" || it.linkedBy == "manual" }
+            logInfo(
+                "State: catalog=${catalog.size}, installed=${installedApps.size}, " +
+                    "matched=${matched.size} (sha256=$bySha, id=$byId, label=$byLabel, explicit=$byInstall), " +
+                    "updates=${updates.size}",
+            )
+        } else {
+            updates = emptyMap()
+        }
+    }
+
+    fun refreshCatalog() {
+        if (catalogLoading) return
+        catalogLoading = true
+        catalogError = null
+        val useIndex = settings.useGitHubIndex && settings.catalogIndexUrl.isNotBlank()
+        val indexUrl = settings.catalogIndexUrl.trim().ifBlank { IndexApi.DEFAULT_INDEX_URL }
+        catalogProgress = if (useIndex) "Syncing catalog index…" else "Connecting to forum.mudita.com…"
+        scope.launch {
+            try {
+                if (useIndex) {
+                    val indexResult = withContext(Dispatchers.IO) {
+                        runCatching { IndexApi.fetchIndex(indexUrl, store) }
+                    }
+                    val parsed = indexResult.getOrNull()
+                    if (parsed != null && parsed.apps.isNotEmpty()) {
+                        val now = System.currentTimeMillis()
+                        val label = "GitHub index"
+                        withContext(Dispatchers.IO) {
+                            store.writeCatalog(parsed.apps, now, sourceLabel = label, indexGeneratedAt = parsed.generatedAt)
+                        }
+                        forumCatalog = parsed.apps
+                        catalogFetchedAt = now
+                        catalogSourceLabel = label
+                        catalogIndexGeneratedAt = parsed.generatedAt
+                        offline = false
+                        catalogError = null
+                        rebuildCatalog()
+                        return@launch
+                    }
+
+                    // If the default GitHub index fails (e.g. CDN outage or not published yet),
+                    // gracefully fall back to direct Mudita Forum fetch so users are never stuck.
+                    val indexErr = indexResult.exceptionOrNull()
+                    if (indexUrl != IndexApi.DEFAULT_INDEX_URL) {
+                        throw indexErr ?: IllegalStateException("Catalog index returned 0 apps")
+                    }
+                    catalogProgress = "Index unavailable; loading forum.mudita.com…"
+                }
+
+                val fresh = withContext(Dispatchers.IO) {
+                    ForumApi.fetchCatalog { msg ->
+                        scope.launch { catalogProgress = msg }
+                    }
+                }
+                val now = System.currentTimeMillis()
+                val label = "Mudita Forum"
+                withContext(Dispatchers.IO) {
+                    store.writeCatalog(fresh, now, sourceLabel = label, indexGeneratedAt = null)
+                }
+                forumCatalog = fresh
+                catalogFetchedAt = now
+                catalogSourceLabel = label
+                catalogIndexGeneratedAt = null
+                offline = false
+                catalogError = null
+                rebuildCatalog()
+            } catch (e: Exception) {
+                offline = e !is HttpError
+                catalogError = e.message?.ifBlank { null }
+                    ?: if (useIndex) "Could not reach catalog index" else "Could not reach forum.mudita.com"
+            } finally {
+                catalogLoading = false
+                catalogProgress = ""
+            }
+        }
+    }
+
+    fun setCatalogSource(useGitHubIndex: Boolean, indexUrl: String) {
+        val normalized = indexUrl.trim().ifBlank { IndexApi.DEFAULT_INDEX_URL }
+        updateSettings { it.copy(useGitHubIndex = useGitHubIndex, catalogIndexUrl = normalized) }
+        refreshCatalog()
+    }
+
+    fun rescanInstalled() {
+        scope.launch {
+            val (apps, hasAurora) = withContext(Dispatchers.IO) {
+                val scanned = Installed.scanInstalledUserApps(appContext, store)
+                val aurora = Installed.isPackageInstalled(appContext, Installer.AURORA_STORE_PKG)
+                scanned to aurora
+            }
+            installedApps = apps
+            auroraInstalled = hasAurora
+            recomputeMatchesAndUpdates()
+        }
+    }
+
+    fun resolveAppBlocking(app: CatalogApp, preferUpstreamLatest: Boolean = false): ResolvedApk? {
+        val resolved = Resolver.resolve(
+            app = app,
+            etagStore = store,
+            githubToken = settings.githubToken,
+            preferUpstreamLatest = preferUpstreamLatest,
+        )
+        if (resolved != null) {
+            scope.launch {
+                resolvedReleases = resolvedReleases + (app.appKey to resolved)
+                if (app.isCustom) rebuildCatalog() else recomputeMatchesAndUpdates()
+            }
+        }
+        return resolved
+    }
+
+    fun resolveAppAsync(
+        app: CatalogApp,
+        preferUpstreamLatest: Boolean = false,
+        onDone: (ResolvedApk?, String?) -> Unit = { _, _ -> },
+    ) {
+        scope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    Resolver.resolve(
+                        app = app,
+                        etagStore = store,
+                        githubToken = settings.githubToken,
+                        preferUpstreamLatest = preferUpstreamLatest,
+                    )
+                }
+                if (res != null) {
+                    resolvedReleases = resolvedReleases + (app.appKey to res)
+                    if (app.isCustom) rebuildCatalog() else recomputeMatchesAndUpdates()
+                    onDone(res, null)
+                } else {
+                    onDone(null, "No compatible APK asset found in latest release.")
+                }
+            } catch (e: Exception) {
+                onDone(null, e.message ?: "Resolution failed")
+            }
+        }
+    }
+
+    /**
+     * Checks updates for installed/bound apps without wasting GitHub rate limit:
+     * only resolves upstream repos for bound apps, always using cached ETags (304 = free).
+     */
+    fun checkAllUpdates() {
+        if (checkingUpdates) return
+        checkingUpdates = true
+        updateCheckStatus = "Scanning installed apps…"
+        scope.launch {
+            try {
+                val scanned = withContext(Dispatchers.IO) {
+                    Installed.scanInstalledUserApps(appContext, store)
+                }
+                installedApps = scanned
+                recomputeMatchesAndUpdates()
+
+                val boundApps = catalog.filter { it.appKey in bindings }
+                val resolvable = boundApps.filter { app ->
+                    when (val src = app.source) {
+                        is InstallSource.GitHubRelease,
+                        is InstallSource.FDroidPackage,
+                        is InstallSource.CodebergRelease,
+                        -> true
+                        is InstallSource.DirectApk ->
+                            settings.checkGithubDirectly &&
+                                (src.githubRepo != null || src.codebergRepo != null || src.fdroidPackageId != null)
+                        is InstallSource.ExternalWeb -> false
+                    }
+                }
+
+                val updatedResolved = resolvedReleases.toMutableMap()
+                resolvable.forEachIndexed { idx, app ->
+                    updateCheckStatus = "Checking ${idx + 1} / ${resolvable.size}…"
+                    val res = withContext(Dispatchers.IO) {
+                        Resolver.resolve(
+                            app = app,
+                            etagStore = store,
+                            githubToken = settings.githubToken,
+                            preferUpstreamLatest = true,
+                        )
+                    }
+                    if (res != null) {
+                        updatedResolved[app.appKey] = res
+                    }
+                }
+                resolvedReleases = updatedResolved
+                recomputeMatchesAndUpdates()
+
+                val count = updates.size
+                updateCheckStatus = when (count) {
+                    0 -> "All apps up to date"
+                    1 -> "1 update available"
+                    else -> "$count updates available"
+                }
+            } catch (e: Exception) {
+                updateCheckStatus = e.message ?: "Update check failed"
+            } finally {
+                checkingUpdates = false
+            }
+        }
+    }
+
+    fun loadTopicDetail(topicId: Int, force: Boolean = false, onDone: (Result<TopicDetail>) -> Unit = {}) {
+        if (!force) {
+            topicDetails[topicId]?.let {
+                onDone(Result.success(it))
+                return
+            }
+        }
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { ForumApi.fetchTopicDetail(topicId) }
+            }
+            res.onSuccess { detail ->
+                topicDetails = topicDetails + (topicId to detail)
+            }
+            onDone(res)
+        }
+    }
+
+    fun loadMoreTopicPosts(topicId: Int, postIds: List<Int>, onDone: (Result<List<ReviewPost>>) -> Unit) {
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { ForumApi.fetchPostsBatch(topicId, postIds) }
+            }
+            res.onSuccess { more ->
+                val cur = topicDetails[topicId]
+                if (cur != null) {
+                    val merged = (cur.posts + more).distinctBy { it.id }.sortedBy { it.postNumber }
+                    topicDetails = topicDetails + (topicId to cur.copy(posts = merged))
+                }
+            }
+            onDone(res)
+        }
+    }
+
+    fun recordInstallSuccess(
+        appKey: String,
+        packageName: String,
+        versionName: String,
+        versionCode: Long,
+        sha256: String,
+    ) {
+        scope.launch {
+            val newBinding = AppBinding(
+                appKey = appKey,
+                packageName = packageName,
+                installedVersionName = versionName,
+                installedVersionCode = versionCode,
+                installedSha256 = sha256,
+                linkedBy = "install",
+                ignoredVersion = null,
+            )
+            bindings = bindings + (appKey to newBinding)
+            withContext(Dispatchers.IO) { store.writeBindings(bindings.values) }
+            rescanInstalled()
+        }
+    }
+
+    fun recordScannedPermissions(appKey: String, permissions: List<String>) {
+        scope.launch {
+            scannedPermissions = scannedPermissions + (appKey to permissions)
+            withContext(Dispatchers.IO) { store.putScannedPermissions(appKey, permissions) }
+        }
+    }
+
+    fun permissionsFor(appKey: String): List<String>? {
+        val pkg = bindings[appKey]?.packageName
+        if (pkg != null) {
+            installedApps.firstOrNull { it.packageName == pkg }?.permissions?.let { return it }
+        }
+        return scannedPermissions[appKey]
+    }
+
+    fun bindManually(appKey: String, installed: InstalledAppInfo) {
+        val binding = AppBinding(
+            appKey = appKey,
+            packageName = installed.packageName,
+            installedVersionName = installed.versionName,
+            installedVersionCode = installed.versionCode,
+            installedSha256 = installed.sha256,
+            linkedBy = "manual",
+        )
+        bindings = bindings.filterValues { it.packageName != installed.packageName } + (appKey to binding)
+        scope.launch(Dispatchers.IO) { store.writeBindings(bindings.values) }
+        recomputeMatchesAndUpdates()
+    }
+
+    fun unbind(appKey: String) {
+        bindings = bindings - appKey
+        scope.launch(Dispatchers.IO) { store.writeBindings(bindings.values) }
+        recomputeMatchesAndUpdates()
+    }
+
+    fun ignoreUpdate(appKey: String, version: String) {
+        val cur = bindings[appKey] ?: return
+        bindings = bindings + (appKey to cur.copy(ignoredVersion = version))
+        scope.launch(Dispatchers.IO) { store.writeBindings(bindings.values) }
+        recomputeMatchesAndUpdates()
+    }
+
+    fun addCustomRepo(input: String, onDone: (Result<CustomRepo>) -> Unit) {
+        val parsed = Resolver.parseCustomGitHubInput(input)
+        if (parsed == null) {
+            onDone(Result.failure(IllegalArgumentException("Enter owner/repo or a GitHub URL.")))
+            return
+        }
+        val (owner, repoName) = parsed
+        val newRepo = CustomRepo(owner, repoName, System.currentTimeMillis())
+        if (customRepos.any { it.appKey == newRepo.appKey }) {
+            onDone(Result.failure(IllegalArgumentException("${newRepo.slug} is already added.")))
+            return
+        }
+        customRepos = customRepos + newRepo
+        scope.launch {
+            withContext(Dispatchers.IO) { store.writeCustomRepos(customRepos) }
+            rebuildCatalog()
+            // Resolve latest release right away so its version and APK are ready.
+            val resolved = withContext(Dispatchers.IO) {
+                Resolver.resolveGitHub(owner, repoName, null, store, settings.githubToken)
+            }
+            if (resolved != null) {
+                resolvedReleases = resolvedReleases + (newRepo.appKey to resolved)
+                rebuildCatalog()
+            }
+            onDone(Result.success(newRepo))
+        }
+    }
+
+    fun removeCustomRepo(repo: CustomRepo) {
+        customRepos = customRepos.filterNot { it.appKey == repo.appKey }
+        bindings = bindings - repo.appKey
+        resolvedReleases = resolvedReleases - repo.appKey
+        scope.launch(Dispatchers.IO) {
+            store.writeCustomRepos(customRepos)
+            store.writeBindings(bindings.values)
+        }
+        rebuildCatalog()
+    }
+
+    fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        settings = transform(settings)
+        scope.launch(Dispatchers.IO) { store.writeSettings(settings) }
+    }
+
+    fun checkSelfUpdate() {
+        selfUpdateStatus = "Checking GitHub…"
+        selfUpdateRelease = null
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                Resolver.resolveGitHub(SELF_GITHUB_OWNER, SELF_GITHUB_REPO, null, store, settings.githubToken)
+            }
+            if (res == null) {
+                selfUpdateStatus = "InkWell v${BuildConfig.VERSION_NAME} (no newer GitHub release found)"
+            } else if (VersionCompare.isNewer(res.versionName, BuildConfig.VERSION_NAME)) {
+                selfUpdateRelease = res
+                selfUpdateStatus = "Update available: v${res.versionName}"
+            } else {
+                selfUpdateStatus = "InkWell v${BuildConfig.VERSION_NAME} is up to date"
+            }
+        }
+    }
+
+    fun totalCacheBytes(): Long =
+        ImageCache.cacheSizeBytes() + Installer.apkCacheSizeBytes(appContext)
+
+    fun clearAllCaches() {
+        ImageCache.clear()
+        Installer.clearApkCache(appContext)
+        scope.launch(Dispatchers.IO) { store.clearEtags() }
+    }
+
+    private fun logInfo(msg: String) {
+        try {
+            android.util.Log.i("InkWell", msg)
+        } catch (_: Throwable) {
+        }
+    }
+}
