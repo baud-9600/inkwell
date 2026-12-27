@@ -4,6 +4,15 @@ An account-free, calm E Ink community app store and auto-updater for the **Mudit
 
 Zero Mudita account. Zero Google Play Services. Zero proprietary backend. InkWell syncs from an open GitHub-maintained catalog mirror (pulling daily from `forum.mudita.com` Community Apps and merging curated additions from [`catalog/extra-apps.json`](./catalog/extra-apps.json)), with direct Mudita Forum fallback, SHA-256 verification, pre-install permission inspection, and Mudita Mindful Design (MMD).
 
+## Screenshots
+
+Captured directly on a Mudita Kompakt (480×800 E Ink):
+
+| | | |
+|---|---|---|
+| ![App detail — Level](docs/screenshots/app-detail-level.png) | ![Home](docs/screenshots/home.png) | ![Condensed search](docs/screenshots/search.png) |
+| ![Categories](docs/screenshots/categories.png) | ![Installed](docs/screenshots/installed.png) | ![Settings](docs/screenshots/settings.png) |
+
 ## Features
 
 - **GitHub-maintained open catalog mirror & curated additions:** Syncs in a single ETag-cached request from `https://raw.githubusercontent.com/kongeskog/inkwell/catalog/index.json` (updated daily via GitHub Actions and immediately whenever [`catalog/extra-apps.json`](./catalog/extra-apps.json) changes on `main`). Add, override, or preserve apps independently of Mudita Forum moderation, point InkWell at any compatible index URL in Settings, or switch back to direct `forum.mudita.com` syncing at any time.
