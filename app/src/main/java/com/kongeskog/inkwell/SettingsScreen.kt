@@ -98,8 +98,8 @@ fun SettingsScreen(
 
             item(key = "custom_repos") {
                 SettingsActionRow(
-                    title = "Custom GitHub repos",
-                    subtitle = "${Repo.customRepos.size} added (Obtainium-lite)",
+                    title = "Custom sources",
+                    subtitle = "${Repo.customRepos.size} added (GitHub, F-Droid, Codeberg)",
                     showChevron = true,
                     onClick = onOpenCustomRepos,
                 )
@@ -418,9 +418,10 @@ fun CustomReposScreen(
     var adding by remember { mutableStateOf(false) }
 
     val repos = Repo.customRepos
+    val bindings = Repo.bindings
 
     Column(Modifier.fillMaxSize()) {
-        InkAppBar(title = "Custom GitHub repos", onBack = onBack)
+        InkAppBar(title = "Custom sources", onBack = onBack)
         SolidDivider(thickness = 2.dp)
 
         Column(
@@ -430,7 +431,7 @@ fun CustomReposScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             TextMMD(
-                text = "Add any GitHub repo (owner/repo or URL) to install and track its APK releases alongside community apps.",
+                text = "Add any GitHub repo (owner/repo or URL), F-Droid package (URL or ID), or Codeberg repo to install and track updates alongside community apps.",
                 style = MaterialTheme.typography.bodySmall,
                 lineHeight = 20.sp,
             )
@@ -440,7 +441,7 @@ fun CustomReposScreen(
                     input = it
                     message = null
                 },
-                placeholder = { TextMMD("owner/repo") },
+                placeholder = { TextMMD("owner/repo, F-Droid ID, or URL") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -453,16 +454,16 @@ fun CustomReposScreen(
                         adding = false
                         res.onSuccess { added ->
                             input = ""
-                            message = "Added ${added.slug}"
+                            message = "Added ${added.hostSubtitle}"
                         }.onFailure { err ->
-                            message = err.message ?: "Invalid repository"
+                            message = err.message ?: "Invalid source"
                         }
                     }
                 },
                 enabled = !adding && input.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().height(48.dp),
             ) {
-                TextMMD(if (adding) "Adding…" else "Add repository", style = MaterialTheme.typography.labelLarge)
+                TextMMD(if (adding) "Adding…" else "Add source", style = MaterialTheme.typography.labelLarge)
             }
             if (!message.isNullOrBlank()) {
                 TextMMD(message!!, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
@@ -473,32 +474,40 @@ fun CustomReposScreen(
 
         if (repos.isEmpty()) {
             CenteredState(
-                text = "No custom GitHub repositories added yet.",
+                text = "No custom sources added yet.\nYou can also tap any app under Installed → Other sideloaded apps to link it to GitHub or F-Droid.",
                 modifier = Modifier.weight(1f),
             )
         } else {
             ScrollList(Modifier.weight(1f)) {
                 items(repos, key = { it.appKey }) { repo ->
+                    val linked = repo.appKey in bindings
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(68.dp)
+                            .height(74.dp)
                             .clickable {
                                 Repo.catalog.firstOrNull { it.appKey == repo.appKey }?.let(onOpenApp)
                             }
                             .padding(start = 16.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(Modifier.weight(1f)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                TextMMD(
+                                    text = repo.effectiveName,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                PillBadge(repo.sourceType.label)
+                            }
                             TextMMD(
-                                text = repo.repo,
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            TextMMD(
-                                text = "github.com/${repo.slug}",
+                                text = repo.hostSubtitle + if (linked) " · Linked" else "",
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

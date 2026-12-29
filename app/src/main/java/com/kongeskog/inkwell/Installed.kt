@@ -26,16 +26,18 @@ data class PermissionSummary(
 object Installed {
 
     /**
-     * 4-layer automatic matching between catalog apps and locally installed user apps:
+     * 5-layer automatic matching between catalog apps and locally installed user apps:
      *  1. Existing persisted binding (if package is still installed)
      *  2. Exact SHA-256 match (`installed.sha256 == catalogApp.apkChecksum`)
-     *  3. Known package ID from F-Droid or Play Store URL
-     *  4. High-confidence normalized label match
+     *  3. Known package ID (catalog manifest hint, resolved release hint, F-Droid ID, or Play Store ID)
+     *  4. Unambiguous GitHub/Codeberg `(owner, repo)` ↔ Android `packageName` segment match
+     *  5. High-confidence normalized label match (exact, folded punctuation/spacing, or title + subtitle)
      */
     fun matchBindings(
         catalog: List<CatalogApp>,
         installed: List<InstalledAppInfo>,
         existingBindings: Map<String, AppBinding>,
+        resolvedReleases: Map<String, ResolvedApk> = emptyMap(),
     ): Map<String, AppBinding> {
         val installedByPkg = installed.associateBy { it.packageName }
         val result = LinkedHashMap<String, AppBinding>()
@@ -58,11 +60,21 @@ object Installed {
             claimedPackages += info.packageName
         }
 
+        // Order catalog so active, installable, higher-version/newer listings claim matches before
+        // older duplicate forum topics pointing to the same repo or app.
+        val prioritizedCatalog = catalog.sortedWith(
+            compareByDescending<CatalogApp> { it.source.installableDirectly }
+                .thenByDescending { !it.isCustom }
+                .thenByDescending { it.versionUpdatedAt ?: it.updatedAt }
+                .thenByDescending { it.communityCount }
+                .thenByDescending { it.views },
+        )
+
         // Layer 2: Cryptographic SHA-256 match for pre-existing sideloaded APKs.
         val installedBySha = installed
             .filter { it.sha256.length == 64 && it.packageName !in claimedPackages }
             .associateBy { it.sha256.lowercase() }
-        for (app in catalog) {
+        for (app in prioritizedCatalog) {
             if (app.appKey in result) continue
             val sha = app.apkChecksum?.lowercase() ?: continue
             val match = installedBySha[sha] ?: continue
@@ -78,15 +90,19 @@ object Installed {
             claimedPackages += match.packageName
         }
 
-        // Layer 3: Known package ID (curated hint, F-Droid package/repo APK, or Play Store link).
-        for (app in catalog) {
+        // Layer 3: Known package ID (index/curated hint, resolved release hint, F-Droid, or Play Store).
+        for (app in prioritizedCatalog) {
             if (app.appKey in result) continue
             val src = app.source
-            val pkgId = app.packageNameHint?.ifBlank { null } ?: src.knownPackageId ?: continue
+            val resolvedPkg = resolvedReleases[app.appKey]?.packageNameHint?.ifBlank { null }
+            val pkgId = app.packageNameHint?.ifBlank { null }
+                ?: resolvedPkg
+                ?: src.knownPackageId
+                ?: continue
             val match = installedByPkg[pkgId] ?: continue
             if (match.packageName in claimedPackages) continue
             val reason = when {
-                !app.packageNameHint.isNullOrBlank() -> "package_id"
+                !app.packageNameHint.isNullOrBlank() || resolvedPkg != null -> "package_id"
                 src is InstallSource.ExternalWeb -> "play_id"
                 else -> "fdroid_id"
             }
@@ -101,28 +117,125 @@ object Installed {
             claimedPackages += match.packageName
         }
 
-        // Layer 4: High-confidence normalized label match (only when unambiguous).
-        val unclaimed = installed.filter { it.packageName !in claimedPackages }
-        for (app in catalog) {
+        // Layer 4: Unambiguous GitHub / Codeberg (owner, repo) ↔ Android packageName segment match
+        // (e.g., github.com/wanderwildwood/mimidoku -> com.wanderwildwood.mimidoku even when
+        // the app was renamed from "eInk Audiobook Player" to "Audio Reader" and updated past forum SHA).
+        for (app in prioritizedCatalog) {
             if (app.appKey in result) continue
-            val candidates = unclaimed.filter { info ->
-                info.packageName !in claimedPackages && labelsMatch(app.name, info.label)
+            val src = app.source
+            val slug = src.githubRepoSlug ?: src.codebergRepoSlug ?: continue
+            val slash = slug.indexOf('/')
+            if (slash <= 0 || slash >= slug.lastIndex) continue
+            val owner = slug.substring(0, slash)
+            val repo = slug.substring(slash + 1)
+            val apkStem = (src as? InstallSource.DirectApk)?.url
+                ?.substringAfterLast('/')
+                ?.substringBefore('?')
+                ?.removeSuffix(".apk")
+                ?.removeSuffix(".APK")
+
+            val candidates = installed.filter { info ->
+                info.packageName !in claimedPackages &&
+                    repoMatchesPackage(owner, repo, info.packageName, apkStem)
             }
-            if (candidates.size == 1) {
-                val match = candidates[0]
+            val resolvedMatch = pickUniqueCandidate(candidates, preferredLastSegment = alphaNumLower(repo))
+            if (resolvedMatch != null) {
                 result[app.appKey] = AppBinding(
                     appKey = app.appKey,
-                    packageName = match.packageName,
-                    installedVersionName = match.versionName,
-                    installedVersionCode = match.versionCode,
-                    installedSha256 = match.sha256,
+                    packageName = resolvedMatch.packageName,
+                    installedVersionName = resolvedMatch.versionName,
+                    installedVersionCode = resolvedMatch.versionCode,
+                    installedSha256 = resolvedMatch.sha256,
+                    linkedBy = "repo_slug",
+                )
+                claimedPackages += resolvedMatch.packageName
+            }
+        }
+
+        // Layer 5: High-confidence normalized label match (only when unambiguous).
+        for (app in prioritizedCatalog) {
+            if (app.appKey in result) continue
+            val candidates = installed.filter { info ->
+                info.packageName !in claimedPackages && labelsMatch(app.name, info.label)
+            }
+            val resolvedMatch = pickUniqueCandidate(candidates)
+            if (resolvedMatch != null) {
+                result[app.appKey] = AppBinding(
+                    appKey = app.appKey,
+                    packageName = resolvedMatch.packageName,
+                    installedVersionName = resolvedMatch.versionName,
+                    installedVersionCode = resolvedMatch.versionCode,
+                    installedSha256 = resolvedMatch.sha256,
                     linkedBy = "label",
                 )
-                claimedPackages += match.packageName
+                claimedPackages += resolvedMatch.packageName
             }
         }
 
         return result
+    }
+
+    /**
+     * Resolves a unique installed match from [candidates]. If both a release package and a
+     * `.debug`/`.test` sibling are installed (common for developers), prefers the non-debug build;
+     * if still tied and [preferredLastSegment] is supplied, prefers an exact final segment match.
+     */
+    private fun pickUniqueCandidate(
+        candidates: List<InstalledAppInfo>,
+        preferredLastSegment: String? = null,
+    ): InstalledAppInfo? {
+        if (candidates.isEmpty()) return null
+        if (candidates.size == 1) return candidates[0]
+        val nonDebug = candidates.filterNot { info ->
+            val p = info.packageName.lowercase()
+            p.endsWith(".debug") || p.endsWith(".test")
+        }
+        if (nonDebug.size == 1) return nonDebug[0]
+        if (!preferredLastSegment.isNullOrBlank()) {
+            val pool = if (nonDebug.isNotEmpty()) nonDebug else candidates
+            val exactTail = pool.filter { info ->
+                alphaNumLower(info.packageName.substringAfterLast('.')) == preferredLastSegment
+            }
+            if (exactTail.size == 1) return exactTail[0]
+        }
+        return null
+    }
+
+    private val GENERIC_APK_STEMS = setOf(
+        "app", "release", "debug", "base", "universal", "arm64", "arm64v8a",
+        "armeabi", "armeabiv7a", "signed", "unsigned", "android", "main", "latest",
+    )
+
+    internal fun repoMatchesPackage(
+        owner: String,
+        repo: String,
+        packageName: String,
+        apkFileStem: String? = null,
+    ): Boolean {
+        val ownerNorm = alphaNumLower(owner)
+        val repoNorm = alphaNumLower(repo)
+        if (ownerNorm.length < 3 || repoNorm.length < 3) return false
+
+        val segments = packageName.lowercase()
+            .split('.')
+            .map { alphaNumLower(it) }
+            .filter { it.isNotEmpty() }
+        if (segments.size < 2) return false
+
+        val ownerMatched = segments.any { seg ->
+            seg == ownerNorm ||
+                (ownerNorm.length >= 5 && seg.length >= 5 && (seg.contains(ownerNorm) || ownerNorm.contains(seg)))
+        }
+        if (!ownerMatched) return false
+
+        val lastSeg = segments.last()
+        val stemNorm = apkFileStem
+            ?.substringBefore("-v")
+            ?.substringBefore("_v")
+            ?.let { alphaNumLower(it) }
+            ?.takeIf { it.length >= 4 && it !in GENERIC_APK_STEMS }
+
+        return segments.any { it == repoNorm } || (stemNorm != null && lastSeg == stemNorm)
     }
 
     internal fun labelsMatch(catalogName: String, installedLabel: String): Boolean {
@@ -130,12 +243,23 @@ object Installed {
         val l = normalizeLabel(installedLabel)
         if (c.isEmpty() || l.isEmpty()) return false
         if (c == l) return true
-        // Match forum titles that append a subtitle: e.g., "Operator (Beeper alternative...)"
-        // or "K-9 Mail - Full-featured email client" against installed label "Operator" / "K-9 Mail".
+
+        // Fold punctuation & spacing differences (e.g. "AudioReader" vs "Audio Reader", "K-9 Mail" vs "K9 Mail").
+        val cf = alphaNumLower(c)
+        val lf = alphaNumLower(l)
+        if (lf.length >= 4 && cf == lf) return true
+
+        // Match forum titles that append a subtitle or E-Ink/Kompakt qualifier:
+        // e.g., "Operator (Beeper alternative...)", "K-9 Mail - Full-featured email client",
+        // or "FUTO Keyboard E-ink Optimized" against installed label "Operator" / "K-9 Mail" / "FUTO Keyboard".
         if (l.length >= 4 && c.startsWith(l)) {
             val rest = c.substring(l.length)
             if (rest.startsWith(" -") || rest.startsWith("-") || rest.startsWith(" —") ||
-                rest.startsWith(" |") || rest.startsWith(" (") || rest.startsWith(":")
+                rest.startsWith(" –") || rest.startsWith(" |") || rest.startsWith(" (") ||
+                rest.startsWith(":") ||
+                rest.startsWith(" e-ink") || rest.startsWith(" eink") || rest.startsWith(" e ink") ||
+                rest.startsWith(" kompakt") || rest.startsWith(" mudita") ||
+                rest.startsWith(" for kompakt") || rest.startsWith(" for mudita")
             ) {
                 return true
             }
@@ -145,6 +269,12 @@ object Installed {
 
     private fun normalizeLabel(s: String): String =
         s.trim().lowercase().replace(Regex("\\s+"), " ")
+
+    private fun alphaNumLower(s: String): String = buildString(s.length) {
+        for (ch in s) {
+            if (ch.isLetterOrDigit()) append(ch.lowercaseChar())
+        }
+    }
 
     /**
      * Computes available updates across all bound apps with downgrade protection.

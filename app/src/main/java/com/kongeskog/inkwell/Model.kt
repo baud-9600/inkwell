@@ -217,14 +217,66 @@ data class UpdateCandidate(
     val resolved: ResolvedApk? = null,
 )
 
-/** User-added custom GitHub repository (Obtainium-lite). */
+/** Upstream provider for user-added custom update sources. */
+enum class CustomSourceType(val id: String, val label: String) {
+    GITHUB("github", "GitHub"),
+    FDROID("fdroid", "F-Droid"),
+    CODEBERG("codeberg", "Codeberg");
+
+    companion object {
+        fun fromId(raw: String?): CustomSourceType =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: GITHUB
+    }
+}
+
+/** User-added custom repository or F-Droid package (Obtainium-lite). */
 data class CustomRepo(
     val owner: String,
     val repo: String,
     val addedAt: Long,
+    val sourceType: CustomSourceType = CustomSourceType.GITHUB,
+    val fdroidPackageId: String? = null,
+    val displayName: String? = null,
 ) {
-    val slug: String get() = "$owner/$repo"
-    val appKey: String get() = "custom:${owner.lowercase()}/${repo.lowercase()}"
+    val slug: String
+        get() = when (sourceType) {
+            CustomSourceType.FDROID -> fdroidPackageId?.trim().orEmpty().ifBlank { repo }
+            CustomSourceType.GITHUB, CustomSourceType.CODEBERG -> "$owner/$repo"
+        }
+
+    val appKey: String
+        get() = when (sourceType) {
+            CustomSourceType.GITHUB -> "custom:${owner.lowercase()}/${repo.lowercase()}"
+            CustomSourceType.FDROID -> "custom:fdroid:${slug.lowercase()}"
+            CustomSourceType.CODEBERG -> "custom:codeberg:${owner.lowercase()}/${repo.lowercase()}"
+        }
+
+    val effectiveName: String
+        get() = displayName?.trim()?.ifBlank { null } ?: when (sourceType) {
+            CustomSourceType.FDROID -> slug
+            CustomSourceType.GITHUB, CustomSourceType.CODEBERG -> repo
+        }
+
+    val apkLink: String
+        get() = when (sourceType) {
+            CustomSourceType.GITHUB -> "https://github.com/$owner/$repo/releases"
+            CustomSourceType.FDROID -> "https://f-droid.org/packages/$slug/"
+            CustomSourceType.CODEBERG -> "https://codeberg.org/$owner/$repo/releases"
+        }
+
+    val homepageUrl: String
+        get() = when (sourceType) {
+            CustomSourceType.GITHUB -> "https://github.com/$owner/$repo"
+            CustomSourceType.FDROID -> "https://f-droid.org/packages/$slug/"
+            CustomSourceType.CODEBERG -> "https://codeberg.org/$owner/$repo"
+        }
+
+    val hostSubtitle: String
+        get() = when (sourceType) {
+            CustomSourceType.GITHUB -> "github.com/$owner/$repo"
+            CustomSourceType.FDROID -> "f-droid.org ($slug)"
+            CustomSourceType.CODEBERG -> "codeberg.org/$owner/$repo"
+        }
 }
 
 /** Local app preferences. */

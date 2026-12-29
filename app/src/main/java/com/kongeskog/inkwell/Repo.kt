@@ -123,23 +123,30 @@ object Repo {
     private fun rebuildCatalog() {
         val customApps = customRepos.map { cr ->
             val resolved = resolvedReleases[cr.appKey]
+            val defaultDesc = when (cr.sourceType) {
+                CustomSourceType.GITHUB ->
+                    "Custom GitHub repository (${cr.slug}). Tap Install or Check latest release to pull the latest arm64/universal APK from GitHub Releases."
+                CustomSourceType.FDROID ->
+                    "Custom F-Droid package (${cr.slug}). Tracks and installs official signed builds directly from f-droid.org."
+                CustomSourceType.CODEBERG ->
+                    "Custom Codeberg repository (${cr.slug}). Tap Install or Check latest release to pull the latest arm64/universal APK from Codeberg Releases."
+            }
             CatalogApp(
                 appKey = cr.appKey,
                 topicId = null,
                 reviewId = null,
-                slug = cr.repo.lowercase(),
-                name = cr.repo,
+                slug = cr.slug.lowercase(),
+                name = cr.effectiveName,
                 category = "custom",
-                apkLink = "https://github.com/${cr.owner}/${cr.repo}/releases",
+                apkLink = cr.apkLink,
                 apkVersion = resolved?.versionName.orEmpty(),
                 apkChecksum = resolved?.sha256,
-                description = resolved?.releaseNotes?.ifBlank { null }
-                    ?: "Custom GitHub repository (${cr.slug}). Tap Install or Check release to pull the latest arm64/universal APK from GitHub Releases.",
+                description = resolved?.releaseNotes?.ifBlank { null } ?: defaultDesc,
                 knownIssues = "",
                 screenshotUrls = emptyList(),
                 iconUrl = null,
                 inkappsUrl = null,
-                username = cr.owner,
+                username = if (cr.sourceType == CustomSourceType.FDROID) "f-droid.org" else cr.owner,
                 authorRating = null,
                 communityAverage = null,
                 communityPlainAverage = null,
@@ -154,6 +161,8 @@ object Repo {
                 versionUpdatedAt = null,
                 lastAccessDate = null,
                 isCustom = true,
+                packageNameHint = cr.fdroidPackageId,
+                homepageUrl = cr.homepageUrl,
             )
         }
         catalog = forumCatalog + customApps
@@ -162,7 +171,7 @@ object Repo {
 
     private fun recomputeMatchesAndUpdates() {
         if (installedApps.isNotEmpty() || bindings.isNotEmpty()) {
-            val matched = Installed.matchBindings(catalog, installedApps, bindings)
+            val matched = Installed.matchBindings(catalog, installedApps, bindings, resolvedReleases)
             if (matched != bindings) {
                 bindings = matched
                 scope.launch(Dispatchers.IO) { store.writeBindings(matched.values) }
@@ -172,11 +181,12 @@ object Repo {
             val byId = matched.values.count {
                 it.linkedBy == "fdroid_id" || it.linkedBy == "play_id" || it.linkedBy == "package_id"
             }
+            val byRepo = matched.values.count { it.linkedBy == "repo_slug" }
             val byLabel = matched.values.count { it.linkedBy == "label" }
             val byInstall = matched.values.count { it.linkedBy == "install" || it.linkedBy == "manual" }
             logInfo(
                 "State: catalog=${catalog.size}, installed=${installedApps.size}, " +
-                    "matched=${matched.size} (sha256=$bySha, id=$byId, label=$byLabel, explicit=$byInstall), " +
+                    "matched=${matched.size} (sha256=$bySha, id=$byId, repo=$byRepo, label=$byLabel, explicit=$byInstall), " +
                     "updates=${updates.size}",
             )
         } else {
@@ -490,32 +500,175 @@ object Repo {
         recomputeMatchesAndUpdates()
     }
 
+    private fun resolveCustomRepoBlocking(repo: CustomRepo): ResolvedApk? = when (repo.sourceType) {
+        CustomSourceType.GITHUB ->
+            Resolver.resolveGitHub(repo.owner, repo.repo, null, store, settings.githubToken)
+        CustomSourceType.FDROID ->
+            Resolver.resolveFDroid(repo.slug, store)
+        CustomSourceType.CODEBERG ->
+            Resolver.resolveCodeberg(repo.owner, repo.repo, store)
+    }
+
+    private fun findExistingCatalogMatch(parsed: Resolver.ParsedCustomSource): CatalogApp? =
+        forumCatalog.firstOrNull { app ->
+            val src = app.source
+            when (parsed.sourceType) {
+                CustomSourceType.GITHUB ->
+                    src.githubRepoSlug.equals("${parsed.owner}/${parsed.repo}", ignoreCase = true)
+                CustomSourceType.CODEBERG ->
+                    src.codebergRepoSlug.equals("${parsed.owner}/${parsed.repo}", ignoreCase = true)
+                CustomSourceType.FDROID -> {
+                    val pkg = parsed.fdroidPackageId.orEmpty()
+                    src.knownPackageId.equals(pkg, ignoreCase = true) ||
+                        app.packageNameHint.equals(pkg, ignoreCase = true)
+                }
+            }
+        }
+
     fun addCustomRepo(input: String, onDone: (Result<CustomRepo>) -> Unit) {
-        val parsed = Resolver.parseCustomGitHubInput(input)
+        val parsed = Resolver.parseCustomSourceInput(input)
         if (parsed == null) {
-            onDone(Result.failure(IllegalArgumentException("Enter owner/repo or a GitHub URL.")))
+            onDone(Result.failure(IllegalArgumentException("Enter owner/repo, a GitHub/Codeberg/F-Droid URL, or an F-Droid package ID.")))
             return
         }
-        val (owner, repoName) = parsed
-        val newRepo = CustomRepo(owner, repoName, System.currentTimeMillis())
+        val newRepo = parsed.toCustomRepo(addedAt = System.currentTimeMillis())
         if (customRepos.any { it.appKey == newRepo.appKey }) {
-            onDone(Result.failure(IllegalArgumentException("${newRepo.slug} is already added.")))
+            onDone(Result.failure(IllegalArgumentException("${newRepo.hostSubtitle} is already added.")))
             return
         }
-        customRepos = customRepos + newRepo
         scope.launch {
+            val resolved = withContext(Dispatchers.IO) { resolveCustomRepoBlocking(newRepo) }
+            if (resolved == null) {
+                onDone(
+                    Result.failure(
+                        IllegalStateException("No compatible arm64/universal APK release found on ${newRepo.hostSubtitle}."),
+                    ),
+                )
+                return@launch
+            }
+            customRepos = customRepos + newRepo
+            resolvedReleases = resolvedReleases + (newRepo.appKey to resolved)
             withContext(Dispatchers.IO) { store.writeCustomRepos(customRepos) }
             rebuildCatalog()
-            // Resolve latest release right away so its version and APK are ready.
-            val resolved = withContext(Dispatchers.IO) {
-                Resolver.resolveGitHub(owner, repoName, null, store, settings.githubToken)
-            }
-            if (resolved != null) {
-                resolvedReleases = resolvedReleases + (newRepo.appKey to resolved)
-                rebuildCatalog()
-            }
             onDone(Result.success(newRepo))
         }
+    }
+
+    /**
+     * Links an already-installed sideloaded app to a GitHub, F-Droid, or Codeberg source.
+     * Reuses an existing catalog listing if one already tracks the exact same repo/package;
+     * otherwise verifies a downloadable APK release exists, adds a custom source named after
+     * the installed app, and binds them immediately.
+     */
+    fun linkInstalledToCustomSource(
+        installed: InstalledAppInfo,
+        input: String,
+        onDone: (Result<String>) -> Unit,
+    ) {
+        val parsed = Resolver.parseCustomSourceInput(input)
+        if (parsed == null) {
+            onDone(Result.failure(IllegalArgumentException("Enter owner/repo, a GitHub/Codeberg/F-Droid URL, or an F-Droid package ID.")))
+            return
+        }
+        linkInstalledToParsedSource(installed, parsed, preResolved = null, onDone = onDone)
+    }
+
+    fun linkInstalledToParsedSource(
+        installed: InstalledAppInfo,
+        parsed: Resolver.ParsedCustomSource,
+        preResolved: ResolvedApk? = null,
+        onDone: (Result<String>) -> Unit,
+    ) {
+        scope.launch {
+            val existingCatalogApp = findExistingCatalogMatch(parsed)
+            if (existingCatalogApp != null) {
+                val resolved = preResolved ?: withContext(Dispatchers.IO) {
+                    Resolver.resolve(
+                        app = existingCatalogApp,
+                        etagStore = store,
+                        githubToken = settings.githubToken,
+                        preferUpstreamLatest = true,
+                    )
+                }
+                if (resolved != null) {
+                    resolvedReleases = resolvedReleases + (existingCatalogApp.appKey to resolved)
+                }
+                bindManually(existingCatalogApp.appKey, installed)
+                onDone(Result.success("Linked to ${existingCatalogApp.name} (in catalog)"))
+                return@launch
+            }
+
+            val candidate = parsed.toCustomRepo(
+                addedAt = System.currentTimeMillis(),
+                displayName = installed.label,
+            )
+            val resolved = preResolved ?: withContext(Dispatchers.IO) {
+                resolveCustomRepoBlocking(candidate)
+            }
+            if (resolved == null) {
+                onDone(
+                    Result.failure(
+                        IllegalStateException(
+                            "No compatible arm64/universal APK release found on ${candidate.hostSubtitle}.",
+                        ),
+                    ),
+                )
+                return@launch
+            }
+
+            val existingCustom = customRepos.firstOrNull { it.appKey == candidate.appKey }
+            val finalRepo = existingCustom?.copy(displayName = existingCustom.displayName ?: installed.label) ?: candidate
+            customRepos = if (existingCustom != null) {
+                customRepos.map { if (it.appKey == finalRepo.appKey) finalRepo else it }
+            } else {
+                customRepos + finalRepo
+            }
+            withContext(Dispatchers.IO) { store.writeCustomRepos(customRepos) }
+            resolvedReleases = resolvedReleases + (finalRepo.appKey to resolved)
+            rebuildCatalog()
+            bindManually(finalRepo.appKey, installed)
+
+            val suffix = resolved.versionName.takeIf { it.isNotBlank() }?.let { " · ${formatVersionTag(it)}" }.orEmpty()
+            onDone(Result.success("Linked to ${finalRepo.sourceType.label}$suffix"))
+        }
+    }
+
+    /** 1-tap check: looks up [installed.packageName] on F-Droid and links it if published there. */
+    fun checkAndLinkInstalledViaFDroid(
+        installed: InstalledAppInfo,
+        onDone: (Result<String>) -> Unit,
+    ) {
+        scope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                Resolver.resolveFDroid(installed.packageName, store)
+            }
+            if (resolved == null) {
+                onDone(Result.failure(IllegalStateException("Not found on F-Droid (${installed.packageName}).")))
+                return@launch
+            }
+            val parsed = Resolver.ParsedCustomSource(
+                sourceType = CustomSourceType.FDROID,
+                fdroidPackageId = installed.packageName,
+            )
+            linkInstalledToParsedSource(installed, parsed, preResolved = resolved, onDone = onDone)
+        }
+    }
+
+    fun searchGitHubRepos(
+        query: String,
+        onDone: (Result<List<Resolver.GitHubRepoSearchResult>>) -> Unit,
+    ) {
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { Resolver.searchGitHubRepos(query, settings.githubToken) }
+            }
+            onDone(res)
+        }
+    }
+
+    fun removeCustomRepoByAppKey(appKey: String) {
+        val target = customRepos.firstOrNull { it.appKey == appKey } ?: return
+        removeCustomRepo(target)
     }
 
     fun removeCustomRepo(repo: CustomRepo) {

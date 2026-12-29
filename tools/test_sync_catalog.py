@@ -229,6 +229,91 @@ class SyncCatalogTest(unittest.TestCase):
             self.assertFalse(summary["apps_changed"])
             self.assertEqual(summary["stats"]["total_apps"], 2)
 
+    def _build_synthetic_axml(self, package_name: str, utf8: bool = True) -> bytes:
+        import struct
+
+        strings = ["manifest", "package", package_name]
+        encoded = bytearray()
+        offsets = []
+        for s in strings:
+            offsets.append(len(encoded))
+            if utf8:
+                raw = s.encode("utf-8")
+                encoded.append(len(s))
+                encoded.append(len(raw))
+                encoded.extend(raw)
+                encoded.append(0)
+            else:
+                raw = s.encode("utf-16le")
+                encoded.extend(struct.pack("<H", len(s)))
+                encoded.extend(raw)
+                encoded.extend(b"\x00\x00")
+        while len(encoded) % 4 != 0:
+            encoded.append(0)
+
+        sp_header_size = 28
+        strings_start = sp_header_size + len(offsets) * 4
+        sp_size = strings_start + len(encoded)
+        sp_chunk = (
+            struct.pack("<HHI", 0x0001, sp_header_size, sp_size)
+            + struct.pack("<5I", len(strings), 0, 0x100 if utf8 else 0, strings_start, 0)
+            + b"".join(struct.pack("<I", o) for o in offsets)
+            + bytes(encoded)
+        )
+
+        # Start element chunk for <manifest package="...">
+        se_header = struct.pack("<HHIII", 0x0102, 16, 16 + 20 + 20, 1, 0xFFFFFFFF)
+        se_body = struct.pack("<iiHHHHHH", -1, 0, 20, 20, 1, 0, 0, 0)
+        attr = struct.pack("<iiiHBBi", -1, 1, 2, 8, 0, 0x03, 2)
+        se_chunk = se_header + se_body + attr
+
+        total = 8 + len(sp_chunk) + len(se_chunk)
+        return struct.pack("<HHI", 0x0003, 8, total) + sp_chunk + se_chunk
+
+    def test_parses_axml_package_name_utf8_and_utf16(self):
+        import io
+        import zipfile
+
+        for utf8 in (True, False):
+            axml = self._build_synthetic_axml("com.wanderwildwood.mimidoku", utf8=utf8)
+            self.assertEqual(sc.parse_axml_package_name(axml), "com.wanderwildwood.mimidoku")
+
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("AndroidManifest.xml", axml)
+            self.assertEqual(sc.extract_package_name_from_apk_bytes(buf.getvalue()), "com.wanderwildwood.mimidoku")
+
+    def test_enrich_package_name_hints_uses_urls_and_previous_cache(self):
+        apps = [
+            {
+                "appKey": "forum:1",
+                "apkLink": "https://f-droid.org/packages/org.fossify.notes/",
+                "packageNameHint": None,
+            },
+            {
+                "appKey": "forum:2",
+                "apkLink": "https://play.google.com/store/apps/details?id=com.spotify.music&hl=en",
+                "packageNameHint": None,
+            },
+            {
+                "appKey": "forum:3",
+                "apkLink": "https://github.com/wanderwildwood/mimidoku/releases/latest/download/mimidoku.apk",
+                "packageNameHint": None,
+            },
+        ]
+        prev = [
+            {
+                "appKey": "forum:3",
+                "apkLink": "https://github.com/wanderwildwood/mimidoku/releases/latest/download/mimidoku.apk",
+                "packageNameHint": "com.wanderwildwood.mimidoku",
+            }
+        ]
+        count = sc.enrich_package_name_hints(apps, prev_apps=prev, inspect_online=False)
+        self.assertEqual(count, 3)
+        self.assertEqual(apps[0]["packageNameHint"], "org.fossify.notes")
+        self.assertEqual(apps[1]["packageNameHint"], "com.spotify.music")
+        self.assertEqual(apps[2]["packageNameHint"], "com.wanderwildwood.mimidoku")
+
 
 if __name__ == "__main__":
     unittest.main()

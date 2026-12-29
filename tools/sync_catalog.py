@@ -11,14 +11,18 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import io
 import json
 import os
 import re
+import struct
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +38,10 @@ GITHUB_RESERVED = {
 }
 
 FDROID_PACKAGE_RE = re.compile(r"^/(?:[a-zA-Z_-]+/)?packages/([A-Za-z0-9._]+)/?$")
+FDROID_REPO_APK_RE = re.compile(r"^/repo/([A-Za-z0-9._]+)_(\d+)\.apk$", re.IGNORECASE)
+ANDROID_PACKAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+MAX_FALLBACK_APK_BYTES = 35 * 1024 * 1024
 
 ALLOWED_OVERRIDE_FIELDS = {
     "name", "category", "apkLink", "apkVersion", "apkChecksum", "description",
@@ -238,7 +245,7 @@ def join_forum_catalog(topics: list[dict[str, Any]], reviews: list[dict[str, Any
             "iconUrl": r["iconUrl"] or t["apkIconUrl"],
             "inkappsUrl": r["inkappsUrl"] or t["apkInkappsUrl"],
             "homepageUrl": None,
-            "packageNameHint": None,
+            "packageNameHint": extract_known_package_from_url(r["apkLink"]),
             "username": r["username"],
             "authorRating": r["authorRating"],
             "communityAverage": r["communityAverage"] if r["communityAverage"] is not None else t["apkCommunityAverage"],
@@ -426,8 +433,302 @@ def parse_fdroid_package(url: str) -> str | None:
     host = (parsed.hostname or "").lower().removeprefix("www.")
     if host != "f-droid.org":
         return None
-    m = FDROID_PACKAGE_RE.match(parsed.path or "")
-    return m.group(1) if m else None
+    path = parsed.path or ""
+    m = FDROID_PACKAGE_RE.match(path)
+    if m:
+        return m.group(1)
+    m2 = FDROID_REPO_APK_RE.match(path)
+    return m2.group(1) if m2 else None
+
+
+def parse_play_package(url: str) -> str | None:
+    parsed = urllib.parse.urlparse(url.strip())
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    if host != "play.google.com":
+        return None
+    qs = urllib.parse.parse_qs(parsed.query)
+    raw = (qs.get("id") or [None])[0]
+    pkg = non_blank(raw)
+    return pkg if pkg and ANDROID_PACKAGE_RE.match(pkg) else None
+
+
+def extract_known_package_from_url(url: str) -> str | None:
+    return parse_fdroid_package(url) or parse_play_package(url)
+
+
+# ---- Pure-stdlib Android Binary XML (AXML) & APK packageName inspection ----
+
+
+def _read_axml_utf8_len(data: bytes, pos: int) -> tuple[int, int]:
+    b0 = data[pos]
+    if b0 & 0x80:
+        return ((b0 & 0x7F) << 8) | data[pos + 1], pos + 2
+    return b0, pos + 1
+
+
+def _read_axml_utf16_len(data: bytes, pos: int) -> tuple[int, int]:
+    u0 = struct.unpack_from("<H", data, pos)[0]
+    if u0 & 0x8000:
+        u1 = struct.unpack_from("<H", data, pos + 2)[0]
+        return ((u0 & 0x7FFF) << 16) | u1, pos + 4
+    return u0, pos + 2
+
+
+def parse_axml_package_name(axml: bytes) -> str | None:
+    """Extracts the Android manifest `package` attribute from binary AndroidManifest.xml."""
+    if len(axml) < 8:
+        return None
+    res_type, header_size, _file_size = struct.unpack_from("<HHI", axml, 0)
+    if res_type != 0x0003 or header_size < 8 or header_size > len(axml):
+        return None
+
+    strings: list[str] = []
+    offset = header_size
+    n = len(axml)
+
+    while offset + 8 <= n:
+        chunk_type, chunk_header_size, chunk_size = struct.unpack_from("<HHI", axml, offset)
+        if chunk_size < 8 or offset + chunk_size > n:
+            break
+
+        if chunk_type == 0x0001 and chunk_header_size >= 28:  # RES_STRING_POOL_TYPE
+            string_count, _style_count, flags, strings_start, _styles_start = struct.unpack_from(
+                "<5I", axml, offset + 8
+            )
+            is_utf8 = bool(flags & 0x100)
+            offsets_base = offset + chunk_header_size
+            pool_base = offset + strings_start
+            if offsets_base + string_count * 4 <= offset + chunk_size and pool_base <= offset + chunk_size:
+                strings = []
+                for i in range(string_count):
+                    str_off = struct.unpack_from("<I", axml, offsets_base + i * 4)[0]
+                    pos = pool_base + str_off
+                    if pos >= offset + chunk_size:
+                        strings.append("")
+                        continue
+                    try:
+                        if is_utf8:
+                            _char_len, pos = _read_axml_utf8_len(axml, pos)
+                            byte_len, pos = _read_axml_utf8_len(axml, pos)
+                            strings.append(axml[pos:pos + byte_len].decode("utf-8", errors="replace"))
+                        else:
+                            char_len, pos = _read_axml_utf16_len(axml, pos)
+                            strings.append(axml[pos:pos + char_len * 2].decode("utf-16le", errors="replace"))
+                    except (IndexError, struct.error):
+                        strings.append("")
+
+        elif chunk_type == 0x0102 and strings:  # RES_XML_START_ELEMENT_TYPE
+            body = offset + chunk_header_size
+            if body + 20 <= offset + chunk_size:
+                _ns_idx, name_idx = struct.unpack_from("<ii", axml, body)
+                attr_start, attr_size, attr_count = struct.unpack_from("<HHH", axml, body + 8)
+                elem_name = strings[name_idx] if 0 <= name_idx < len(strings) else ""
+                if elem_name == "manifest" and attr_size >= 20:
+                    for j in range(attr_count):
+                        aoff = body + attr_start + j * attr_size
+                        if aoff + 20 > offset + chunk_size:
+                            break
+                        _a_ns, a_name, a_raw_val = struct.unpack_from("<iii", axml, aoff)
+                        _v_size, _v_res0, v_type, v_data = struct.unpack_from("<HBBi", axml, aoff + 12)
+                        if 0 <= a_name < len(strings) and strings[a_name] == "package":
+                            val_idx = a_raw_val if a_raw_val >= 0 else (v_data if v_type == 0x03 else -1)
+                            if 0 <= val_idx < len(strings):
+                                cand = strings[val_idx].strip()
+                                if ANDROID_PACKAGE_RE.match(cand):
+                                    return cand
+                    return None
+
+        offset += chunk_size
+
+    return None
+
+
+def extract_package_name_from_apk_bytes(apk_bytes: bytes) -> str | None:
+    try:
+        with zipfile.ZipFile(io.BytesIO(apk_bytes)) as zf:
+            axml = zf.read("AndroidManifest.xml")
+        return parse_axml_package_name(axml)
+    except Exception:
+        return None
+
+
+def _http_range_get(url: str, byte_range: str, max_bytes: int = MAX_FALLBACK_APK_BYTES) -> tuple[int, bytes, str]:
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": USER_AGENT, "Range": byte_range},
+        method="GET",
+    )
+    with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
+        code = resp.getcode() or 200
+        content_range = resp.headers.get("Content-Range") or ""
+        cl = opt_int(resp.headers.get("Content-Length"))
+        if cl is not None and cl > max_bytes:
+            raise ValueError(f"APK response too large ({cl} bytes)")
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            buf = resp.read(65536)
+            if not buf:
+                break
+            total += len(buf)
+            if total > max_bytes:
+                raise ValueError("APK response exceeded size cap")
+            chunks.append(buf)
+        return code, b"".join(chunks), content_range
+
+
+def _parse_content_range_start(header: str) -> int | None:
+    m = re.match(r"bytes\s+(\d+)-(\d+)/(\d+|\*)", header.strip(), re.IGNORECASE)
+    return int(m.group(1)) if m else None
+
+
+def inspect_remote_apk_package_name(apk_url: str) -> str | None:
+    """Reads only AndroidManifest.xml from a remote APK via HTTP Range requests (fallback: full zip)."""
+    try:
+        code, tail, content_range = _http_range_get(apk_url, "bytes=-65536")
+        if code == 200:
+            return extract_package_name_from_apk_bytes(tail)
+        if code != 206:
+            return None
+
+        tail_start = _parse_content_range_start(content_range)
+        if tail_start is None:
+            return None
+
+        eocd_pos = tail.rfind(b"PK\x05\x06")
+        if eocd_pos < 0 or eocd_pos + 22 > len(tail):
+            return None
+        cd_size, cd_offset = struct.unpack_from("<II", tail, eocd_pos + 12)
+        if cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF or cd_size > 8 * 1024 * 1024:
+            return None
+
+        if cd_offset >= tail_start and (cd_offset - tail_start + cd_size) <= len(tail):
+            cd_bytes = tail[cd_offset - tail_start:cd_offset - tail_start + cd_size]
+        else:
+            c2, cd_bytes, _ = _http_range_get(apk_url, f"bytes={cd_offset}-{cd_offset + cd_size - 1}")
+            if c2 not in (200, 206):
+                return None
+
+        manifest_entry: tuple[int, int, int] | None = None
+        pos = 0
+        cd_len = len(cd_bytes)
+        while pos + 46 <= cd_len:
+            if cd_bytes[pos:pos + 4] != b"PK\x01\x02":
+                break
+            method = struct.unpack_from("<H", cd_bytes, pos + 10)[0]
+            comp_size = struct.unpack_from("<I", cd_bytes, pos + 20)[0]
+            fname_len, extra_len, comment_len = struct.unpack_from("<HHH", cd_bytes, pos + 28)
+            local_off = struct.unpack_from("<I", cd_bytes, pos + 42)[0]
+            fname = cd_bytes[pos + 46:pos + 46 + fname_len]
+            if fname == b"AndroidManifest.xml":
+                manifest_entry = (method, comp_size, local_off)
+                break
+            pos += 46 + fname_len + extra_len + comment_len
+
+        if manifest_entry is None:
+            return None
+        method, comp_size, local_off = manifest_entry
+        if comp_size <= 0 or comp_size > 2 * 1024 * 1024:
+            return None
+
+        c3, local_bytes, _ = _http_range_get(
+            apk_url,
+            f"bytes={local_off}-{local_off + 30 + 256 + comp_size - 1}",
+        )
+        if c3 not in (200, 206) or len(local_bytes) < 30 or local_bytes[:4] != b"PK\x03\x04":
+            return None
+        l_fname_len, l_extra_len = struct.unpack_from("<HH", local_bytes, 26)
+        data_start = 30 + l_fname_len + l_extra_len
+        if data_start + comp_size > len(local_bytes):
+            c4, local_bytes, _ = _http_range_get(
+                apk_url,
+                f"bytes={local_off + data_start}-{local_off + data_start + comp_size - 1}",
+            )
+            if c4 not in (200, 206):
+                return None
+            comp_data = local_bytes[:comp_size]
+        else:
+            comp_data = local_bytes[data_start:data_start + comp_size]
+
+        if method == 0:
+            axml = comp_data
+        elif method == 8:
+            axml = zlib.decompress(comp_data, -15)
+        else:
+            return None
+        return parse_axml_package_name(axml)
+    except Exception:
+        return None
+
+
+def resolve_apk_url_for_inspection(apk_link: str, github_token: str | None = None) -> str | None:
+    parsed = urllib.parse.urlparse(apk_link.strip())
+    if (parsed.path or "").lower().endswith(".apk"):
+        return apk_link.strip()
+    gh = parse_github_repo(apk_link)
+    if gh:
+        enriched = enrich_curated_from_github(gh[0], gh[1], gh[2], github_token)
+        return non_blank(enriched.get("apkLink"))
+    cb = parse_codeberg_repo(apk_link)
+    if cb:
+        enriched = enrich_curated_from_codeberg(cb[0], cb[1])
+        return non_blank(enriched.get("apkLink"))
+    return None
+
+
+def enrich_package_name_hints(
+    apps: list[dict[str, Any]],
+    prev_apps: list[dict[str, Any]] | None = None,
+    inspect_online: bool = True,
+    github_token: str | None = None,
+) -> int:
+    """Populates `packageNameHint` from URLs, cached previous index, or remote APK manifests."""
+    prev_by_key_and_link: dict[tuple[str, str], str] = {}
+    for p in prev_apps or []:
+        if not isinstance(p, dict):
+            continue
+        pkg = non_blank(p.get("packageNameHint"))
+        key = non_blank(p.get("appKey"))
+        link = non_blank(p.get("apkLink"))
+        if pkg and key and link and ANDROID_PACKAGE_RE.match(pkg):
+            prev_by_key_and_link[(key, link)] = pkg
+
+    resolved_count = 0
+    for app in apps:
+        if non_blank(app.get("packageNameHint")):
+            resolved_count += 1
+            continue
+        link = non_blank(app.get("apkLink")) or ""
+        if not link:
+            continue
+
+        # 1. Deterministic URL extraction (F-Droid / Play Store)
+        from_url = extract_known_package_from_url(link)
+        if from_url:
+            app["packageNameHint"] = from_url
+            resolved_count += 1
+            continue
+
+        # 2. Reuse verified hint from previous index when apkLink is unchanged
+        key = non_blank(app.get("appKey")) or ""
+        cached = prev_by_key_and_link.get((key, link))
+        if cached:
+            app["packageNameHint"] = cached
+            resolved_count += 1
+            continue
+
+        # 3. Inspect remote APK manifest via HTTP Range request
+        if not inspect_online:
+            continue
+        target_apk = resolve_apk_url_for_inspection(link, github_token=github_token)
+        if not target_apk:
+            continue
+        pkg = inspect_remote_apk_package_name(target_apk)
+        if pkg:
+            app["packageNameHint"] = pkg
+            resolved_count += 1
+
+    return resolved_count
 
 
 def enrich_curated_from_github(
@@ -747,6 +1048,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True, help="Output directory for index.json and summary.json")
     parser.add_argument("--skip-forum", action="store_true", help="Skip live forum fetch and reuse --previous forum apps")
     parser.add_argument("--offline-curated", action="store_true", help="Do not resolve curated GitHub/F-Droid URLs online")
+    parser.add_argument("--no-inspect-apks", action="store_true", help="Skip inspecting remote APK manifests for packageNameHint")
     args = parser.parse_args(argv)
 
     now_iso = utc_now_iso()
@@ -788,11 +1090,25 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"ERROR: Forum sync failed ({e}) and no fallback/curated apps exist.", file=sys.stderr)
                 return 1
 
+    prev_all_apps: list[dict[str, Any]] = []
+    if args.previous and args.previous.exists():
+        try:
+            prev_all_apps = json.loads(args.previous.read_text(encoding="utf-8")).get("apps") or []
+        except Exception:
+            prev_all_apps = []
+
     combined, forum_count, curated_count = merge_catalog(
         forum_apps=forum_apps,
         extra_config=extra_config,
         now_iso=now_iso,
         resolve_online=not args.offline_curated,
+        github_token=github_token,
+    )
+
+    pkg_hint_count = enrich_package_name_hints(
+        combined,
+        prev_apps=prev_all_apps,
+        inspect_online=not args.offline_curated and not args.no_inspect_apks,
         github_token=github_token,
     )
 
@@ -844,8 +1160,8 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     print(
-        f"Synced catalog: {len(combined)} total ({forum_count} forum, {curated_count} curated), "
-        f"status={forum_sync_status}, changed={apps_changed}"
+        f"Synced catalog: {len(combined)} total ({forum_count} forum, {curated_count} curated, "
+        f"{pkg_hint_count} with packageNameHint), status={forum_sync_status}, changed={apps_changed}"
     )
     return 0
 

@@ -159,12 +159,22 @@ class Store(private val root: File) : EtagStore {
         emptyMap()
     }
 
-    // ---- Custom GitHub repos ----
+    // ---- Custom sources (GitHub / F-Droid / Codeberg) ----
 
     fun writeCustomRepos(repos: List<CustomRepo>) {
         val arr = JSONArray()
         repos.forEach { r ->
-            arr.put(JSONObject().put("owner", r.owner).put("repo", r.repo).put("addedAt", r.addedAt))
+            arr.put(
+                JSONObject()
+                    .put("owner", r.owner)
+                    .put("repo", r.repo)
+                    .put("addedAt", r.addedAt)
+                    .put("sourceType", r.sourceType.id)
+                    .apply {
+                        r.fdroidPackageId?.takeIf { it.isNotBlank() }?.let { put("fdroidPackageId", it) }
+                        r.displayName?.takeIf { it.isNotBlank() }?.let { put("displayName", it) }
+                    },
+            )
         }
         writeAtomic(customReposFile, arr.toString())
     }
@@ -174,7 +184,21 @@ class Store(private val root: File) : EtagStore {
         val arr = JSONArray(raw)
         List(arr.length()) { i ->
             val o = arr.getJSONObject(i)
-            CustomRepo(o.getString("owner"), o.getString("repo"), o.optLong("addedAt", 0L))
+            val sourceType = CustomSourceType.fromId(o.optString("sourceType", ""))
+            val owner = o.optString("owner", "")
+            val repo = o.optString("repo", "")
+            val fdroidPkg = o.optString("fdroidPackageId", "").ifBlank {
+                if (sourceType == CustomSourceType.FDROID) repo.ifBlank { null } else null
+            }
+            val displayName = o.optString("displayName", "").ifBlank { null }
+            CustomRepo(
+                owner = owner,
+                repo = repo,
+                addedAt = o.optLong("addedAt", 0L),
+                sourceType = sourceType,
+                fdroidPackageId = fdroidPkg,
+                displayName = displayName,
+            )
         }
     } catch (_: Exception) {
         emptyList()

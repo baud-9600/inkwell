@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
 import java.net.URLDecoder
+import java.net.URLEncoder
 
 /** Persistent ETag cache abstraction so Resolver can run on JVM tests and Android Store alike. */
 interface EtagStore {
@@ -25,6 +26,48 @@ object Resolver {
         val sizeBytes: Long? = null,
         val sha256: String? = null,
     )
+
+    data class ParsedCustomSource(
+        val sourceType: CustomSourceType,
+        val owner: String = "",
+        val repo: String = "",
+        val fdroidPackageId: String? = null,
+    ) {
+        fun toCustomRepo(addedAt: Long = System.currentTimeMillis(), displayName: String? = null): CustomRepo =
+            when (sourceType) {
+                CustomSourceType.FDROID -> {
+                    val pkg = fdroidPackageId.orEmpty()
+                    CustomRepo(
+                        owner = "f-droid",
+                        repo = pkg,
+                        addedAt = addedAt,
+                        sourceType = CustomSourceType.FDROID,
+                        fdroidPackageId = pkg,
+                        displayName = displayName,
+                    )
+                }
+                CustomSourceType.GITHUB, CustomSourceType.CODEBERG -> CustomRepo(
+                    owner = owner,
+                    repo = repo,
+                    addedAt = addedAt,
+                    sourceType = sourceType,
+                    fdroidPackageId = null,
+                    displayName = displayName,
+                )
+            }
+    }
+
+    data class GitHubRepoSearchResult(
+        val owner: String,
+        val repo: String,
+        val description: String,
+        val stars: Int,
+    ) {
+        val slug: String get() = "$owner/$repo"
+    }
+
+    private val ANDROID_PACKAGE_RE = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+){2,}$")
+    private val VALID_SLUG_SEGMENT_RE = Regex("^[A-Za-z0-9._-]+$")
 
     private val GITHUB_RESERVED = setOf(
         "topics", "explore", "orgs", "users", "search", "settings",
@@ -120,28 +163,98 @@ object Resolver {
     }
 
     /**
+     * Parses a user-entered custom source string:
+     * - GitHub: `owner/repo`, `github.com/owner/repo`, or `https://github.com/owner/repo/...`
+     * - F-Droid: `https://f-droid.org/packages/<pkg>/`, `f-droid.org/packages/<pkg>`, `fdroid:<pkg>`,
+     *   or a bare Android package ID with 3+ segments (e.g. `org.fossify.notes`)
+     * - Codeberg: `https://codeberg.org/owner/repo/...`, `codeberg.org/owner/repo`, or `codeberg:owner/repo`
+     */
+    fun parseCustomSourceInput(input: String): ParsedCustomSource? {
+        val trimmed = input.trim().removeSuffix("/")
+        if (trimmed.isEmpty()) return null
+
+        if (trimmed.startsWith("fdroid:", ignoreCase = true)) {
+            val pkg = trimmed.substringAfter(':').trim().trim('/')
+            if (ANDROID_PACKAGE_RE.matches(pkg) || Regex("^[A-Za-z][A-Za-z0-9_]*\\.[A-Za-z0-9_]+$").matches(pkg)) {
+                return ParsedCustomSource(CustomSourceType.FDROID, fdroidPackageId = pkg)
+            }
+            return null
+        }
+
+        if (trimmed.startsWith("codeberg:", ignoreCase = true)) {
+            val rest = trimmed.substringAfter(':').trim().trim('/')
+            val parts = rest.split('/').filter { it.isNotEmpty() }
+            if (parts.size >= 2) {
+                val owner = parts[0]
+                val repo = parts[1].removeSuffix(".git")
+                if (VALID_SLUG_SEGMENT_RE.matches(owner) && VALID_SLUG_SEGMENT_RE.matches(repo)) {
+                    return ParsedCustomSource(CustomSourceType.CODEBERG, owner = owner, repo = repo)
+                }
+            }
+            return null
+        }
+
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            return when (val src = classify(trimmed)) {
+                is InstallSource.GitHubRelease ->
+                    ParsedCustomSource(CustomSourceType.GITHUB, owner = src.owner, repo = src.repo)
+                is InstallSource.CodebergRelease ->
+                    ParsedCustomSource(CustomSourceType.CODEBERG, owner = src.owner, repo = src.repo)
+                is InstallSource.FDroidPackage ->
+                    ParsedCustomSource(CustomSourceType.FDROID, fdroidPackageId = src.packageId)
+                is InstallSource.DirectApk -> when {
+                    src.githubRepo != null -> {
+                        val p = src.githubRepo.split("/")
+                        if (p.size == 2) ParsedCustomSource(CustomSourceType.GITHUB, p[0], p[1]) else null
+                    }
+                    src.codebergRepo != null -> {
+                        val p = src.codebergRepo.split("/")
+                        if (p.size == 2) ParsedCustomSource(CustomSourceType.CODEBERG, p[0], p[1]) else null
+                    }
+                    src.fdroidPackageId != null ->
+                        ParsedCustomSource(CustomSourceType.FDROID, fdroidPackageId = src.fdroidPackageId)
+                    else -> null
+                }
+                is InstallSource.ExternalWeb -> null
+            }
+        }
+
+        val lower = trimmed.lowercase()
+        if (lower.startsWith("f-droid.org/") || lower.startsWith("www.f-droid.org/")) {
+            return parseCustomSourceInput("https://$trimmed")
+        }
+        if (lower.startsWith("codeberg.org/") || lower.startsWith("www.codeberg.org/")) {
+            return parseCustomSourceInput("https://$trimmed")
+        }
+        if (lower.startsWith("github.com/") || lower.startsWith("www.github.com/")) {
+            return parseCustomSourceInput("https://$trimmed")
+        }
+
+        if (!trimmed.contains('/') && ANDROID_PACKAGE_RE.matches(trimmed)) {
+            return ParsedCustomSource(CustomSourceType.FDROID, fdroidPackageId = trimmed)
+        }
+
+        val parts = trimmed.split('/').filter { it.isNotEmpty() }
+        if (parts.size >= 2) {
+            val owner = parts[0]
+            val repo = parts[1].removeSuffix(".git")
+            if (owner.lowercase() !in GITHUB_RESERVED &&
+                VALID_SLUG_SEGMENT_RE.matches(owner) &&
+                VALID_SLUG_SEGMENT_RE.matches(repo)
+            ) {
+                return ParsedCustomSource(CustomSourceType.GITHUB, owner = owner, repo = repo)
+            }
+        }
+        return null
+    }
+
+    /**
      * Parses a user-entered custom GitHub repository string:
      * accepts `owner/repo` or `https://github.com/owner/repo/...`.
      */
     fun parseCustomGitHubInput(input: String): Pair<String, String>? {
-        val trimmed = input.trim().removeSuffix("/")
-        if (trimmed.isEmpty()) return null
-        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
-            val src = classify(trimmed)
-            return when (src) {
-                is InstallSource.GitHubRelease -> src.owner to src.repo
-                is InstallSource.DirectApk -> src.githubRepo?.split("/")?.takeIf { it.size == 2 }?.let { it[0] to it[1] }
-                else -> null
-            }
-        }
-        val clean = trimmed.removePrefix("github.com/").removePrefix("www.github.com/")
-        val parts = clean.split('/').filter { it.isNotEmpty() }
-        if (parts.size < 2) return null
-        val owner = parts[0]
-        val repo = parts[1].removeSuffix(".git")
-        val valid = Regex("^[A-Za-z0-9._-]+$")
-        if (!valid.matches(owner) || !valid.matches(repo)) return null
-        return owner to repo
+        val parsed = parseCustomSourceInput(input) ?: return null
+        return if (parsed.sourceType == CustomSourceType.GITHUB) parsed.owner to parsed.repo else null
     }
 
     /**
@@ -282,6 +395,36 @@ object Resolver {
 
     fun parseCodebergReleasesList(json: String): ResolvedApk? =
         parseGitHubReleasesList(json, sourceLabel = "Codeberg")
+
+    fun parseGitHubRepoSearch(json: String): List<GitHubRepoSearchResult> {
+        val root = JSONObject(json)
+        val items = root.optJSONArray("items") ?: return emptyList()
+        val out = ArrayList<GitHubRepoSearchResult>(items.length())
+        for (i in 0 until items.length()) {
+            val o = items.optJSONObject(i) ?: continue
+            val owner = o.optJSONObject("owner")?.optString("login", "")?.trim().orEmpty()
+            val repo = o.optString("name", "").trim()
+            if (owner.isEmpty() || repo.isEmpty()) continue
+            val desc = if (o.isNull("description")) "" else o.optString("description", "").trim()
+            val stars = o.optInt("stargazers_count", 0)
+            out += GitHubRepoSearchResult(owner, repo, desc, stars)
+        }
+        return out
+    }
+
+    fun searchGitHubRepos(query: String, githubToken: String = ""): List<GitHubRepoSearchResult> {
+        val clean = query.trim()
+        if (clean.isEmpty()) return emptyList()
+        val encoded = URLEncoder.encode(clean, "UTF-8")
+        val url = "https://api.github.com/search/repositories?q=$encoded&per_page=8"
+        val headers = LinkedHashMap<String, String>()
+        headers["Accept"] = "application/vnd.github+json"
+        if (githubToken.isNotBlank()) {
+            headers["Authorization"] = "Bearer ${githubToken.trim()}"
+        }
+        val resp = Net.get(url, headers = headers)
+        return parseGitHubRepoSearch(resp.body)
+    }
 
     private fun parseAssetsArray(arr: JSONArray?): List<ReleaseAsset> {
         if (arr == null) return emptyList()

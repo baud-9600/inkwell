@@ -40,6 +40,7 @@ import com.mudita.mmd.components.bottom_sheet.ModalBottomSheetMMD
 import com.mudita.mmd.components.bottom_sheet.rememberModalBottomSheetMMDState
 import com.mudita.mmd.components.buttons.ButtonMMD
 import com.mudita.mmd.components.buttons.OutlinedButtonMMD
+import com.mudita.mmd.components.cards.CardMMD
 import com.mudita.mmd.components.progress_indicator.LinearProgressIndicatorMMD
 import com.mudita.mmd.components.text.TextMMD
 import com.mudita.mmd.components.text_field.TextFieldMMD
@@ -50,12 +51,14 @@ fun InstalledTab(
     listState: LazyListState,
     onOpenApp: (CatalogApp) -> Unit,
     onLinkPackageToCatalog: (InstalledAppInfo) -> Unit,
+    onLinkPackageToCustomSource: (InstalledAppInfo) -> Unit,
 ) {
     val context = LocalContext.current
     val catalogByKey = remember(Repo.catalog) { Repo.catalog.associateBy { it.appKey } }
     val bindings = Repo.bindings
     val updates = Repo.updates
     val installedApps = Repo.installedApps
+    val installedByPkg = remember(installedApps) { installedApps.associateBy { it.packageName } }
     val showIcons = Repo.settings.showIconsInBrowse
     val selfRelease = Repo.selfUpdateRelease
     val selfInstallState = Installer.state.takeIf { Installer.appKeyOf(it) == Repo.SELF_APP_KEY }
@@ -178,6 +181,7 @@ fun InstalledTab(
                 UpToDateRow(
                     app = app,
                     binding = binding,
+                    installedLabel = installedByPkg[binding.packageName]?.label,
                     showIcon = showIcons,
                     onClick = { onOpenApp(app) },
                     onDelete = { Installer.launchUninstall(context, binding.packageName) },
@@ -321,15 +325,14 @@ fun InstalledTab(
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(4.dp))
-                OutlinedButtonMMD(
+                ButtonMMD(
                     onClick = {
                         selectedOther = null
-                        Installer.launchApp(context, chosen.packageName)
+                        onLinkPackageToCustomSource(chosen)
                     },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
-                    border = BorderStroke(2.dp, Color.Black),
                 ) {
-                    TextMMD("Open app", style = MaterialTheme.typography.labelLarge)
+                    TextMMD("Link to GitHub / F-Droid", style = MaterialTheme.typography.labelLarge)
                 }
                 OutlinedButtonMMD(
                     onClick = {
@@ -344,6 +347,16 @@ fun InstalledTab(
                 OutlinedButtonMMD(
                     onClick = {
                         selectedOther = null
+                        Installer.launchApp(context, chosen.packageName)
+                    },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    border = BorderStroke(2.dp, Color.Black),
+                ) {
+                    TextMMD("Open app", style = MaterialTheme.typography.labelLarge)
+                }
+                OutlinedButtonMMD(
+                    onClick = {
+                        selectedOther = null
                         Installer.launchUninstall(context, chosen.packageName)
                     },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -351,9 +364,10 @@ fun InstalledTab(
                 ) {
                     TextMMD("Uninstall", style = MaterialTheme.typography.labelLarge)
                 }
-                ButtonMMD(
+                OutlinedButtonMMD(
                     onClick = { selectedOther = null },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
+                    border = BorderStroke(2.dp, Color.Black),
                 ) {
                     TextMMD("Cancel", style = MaterialTheme.typography.labelLarge)
                 }
@@ -544,10 +558,17 @@ private fun UpdateAppRow(
 private fun UpToDateRow(
     app: CatalogApp,
     binding: AppBinding,
+    installedLabel: String?,
     showIcon: Boolean,
     onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val showAlias = !installedLabel.isNullOrBlank() && !Installed.labelsMatch(app.name, installedLabel)
+    val subLine = if (showAlias) {
+        "${formatVersionTag(binding.installedVersionName)} · Installed as $installedLabel"
+    } else {
+        "${formatVersionTag(binding.installedVersionName)} · ${linkedByLabel(binding.linkedBy)}"
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -567,7 +588,7 @@ private fun UpToDateRow(
                 overflow = TextOverflow.Ellipsis,
             )
             TextMMD(
-                text = "${formatVersionTag(binding.installedVersionName)} · ${linkedByLabel(binding.linkedBy)}",
+                text = subLine,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -691,6 +712,266 @@ fun LinkCatalogAppScreen(
                     }
                 }
                 DottedDivider(Modifier.padding(start = 16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun LinkCustomSourceScreen(
+    installed: InstalledAppInfo,
+    onBack: () -> Unit,
+) {
+    var input by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var searchResults by remember { mutableStateOf<List<Resolver.GitHubRepoSearchResult>>(emptyList()) }
+
+    val searchTerm = input.trim().ifBlank { installed.label }
+
+    Column(Modifier.fillMaxSize()) {
+        InkAppBar(title = "Track ${installed.label}", onBack = onBack)
+        SolidDivider(thickness = 2.dp)
+
+        ScrollList(Modifier.weight(1f)) {
+            item(key = "app_info") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    TextMMD(
+                        text = "${formatVersionTag(installed.versionName)} · ${installed.packageName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    TextMMD(
+                        text = "Link this installed app to F-Droid, GitHub, or Codeberg so InkWell can track and install updates for it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        lineHeight = 20.sp,
+                    )
+                }
+                SolidDivider(thickness = 1.dp)
+            }
+
+            item(key = "fdroid_quick") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 4.dp, top = 14.dp),
+                ) {
+                    CardMMD(
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(2.dp, Color.Black),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            TextMMD(
+                                text = "F-Droid (1-tap lookup)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            TextMMD(
+                                text = "Checks f-droid.org for ${installed.packageName} automatically.",
+                                style = MaterialTheme.typography.bodySmall,
+                                lineHeight = 20.sp,
+                            )
+                            OutlinedButtonMMD(
+                                onClick = {
+                                    if (busy) return@OutlinedButtonMMD
+                                    busy = true
+                                    statusMessage = "Checking F-Droid for ${installed.packageName}…"
+                                    Repo.checkAndLinkInstalledViaFDroid(installed) { res ->
+                                        busy = false
+                                        res.onSuccess {
+                                            onBack()
+                                        }.onFailure { err ->
+                                            statusMessage = err.message ?: "Not found on F-Droid."
+                                        }
+                                    }
+                                },
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth().height(48.dp),
+                                border = BorderStroke(2.dp, Color.Black),
+                            ) {
+                                TextMMD(
+                                    text = if (busy) "Working…" else "Check & link via F-Droid",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "custom_input") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 4.dp, top = 16.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    TextMMD(
+                        text = "GitHub, Codeberg, or F-Droid URL",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    TextFieldMMD(
+                        value = input,
+                        onValueChange = {
+                            input = it
+                            statusMessage = null
+                        },
+                        placeholder = { TextMMD("owner/repo or URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    ButtonMMD(
+                        onClick = {
+                            if (busy) return@ButtonMMD
+                            busy = true
+                            statusMessage = "Checking release…"
+                            Repo.linkInstalledToCustomSource(installed, input) { res ->
+                                busy = false
+                                res.onSuccess {
+                                    onBack()
+                                }.onFailure { err ->
+                                    statusMessage = err.message ?: "Invalid source"
+                                }
+                            }
+                        },
+                        enabled = !busy && input.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                    ) {
+                        TextMMD(
+                            text = if (busy) "Linking…" else "Link source",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                    OutlinedButtonMMD(
+                        onClick = {
+                            if (busy) return@OutlinedButtonMMD
+                            busy = true
+                            statusMessage = "Searching GitHub for \"$searchTerm\"…"
+                            Repo.searchGitHubRepos(searchTerm) { res ->
+                                busy = false
+                                res.onSuccess { list ->
+                                    searchResults = list
+                                    statusMessage = if (list.isEmpty()) {
+                                        "No GitHub repositories found for \"$searchTerm\"."
+                                    } else {
+                                        null
+                                    }
+                                }.onFailure { err ->
+                                    statusMessage = err.message ?: "GitHub search failed"
+                                }
+                            }
+                        },
+                        enabled = !busy && searchTerm.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        border = BorderStroke(2.dp, Color.Black),
+                    ) {
+                        TextMMD(
+                            text = "Search GitHub for \"$searchTerm\"",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (!statusMessage.isNullOrBlank()) {
+                        TextMMD(
+                            text = statusMessage!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 20.sp,
+                        )
+                    }
+                }
+            }
+
+            if (searchResults.isNotEmpty()) {
+                item(key = "hdr_gh_results") {
+                    SectionHeader("GitHub repositories (${searchResults.size})")
+                }
+                items(searchResults, key = { "gh_${it.slug.lowercase()}" }) { item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(78.dp)
+                            .clickable(enabled = !busy) {
+                                busy = true
+                                statusMessage = "Linking ${item.slug}…"
+                                Repo.linkInstalledToParsedSource(
+                                    installed = installed,
+                                    parsed = Resolver.ParsedCustomSource(
+                                        sourceType = CustomSourceType.GITHUB,
+                                        owner = item.owner,
+                                        repo = item.repo,
+                                    ),
+                                ) { res ->
+                                    busy = false
+                                    res.onSuccess { onBack() }
+                                        .onFailure { err -> statusMessage = err.message ?: "Link failed" }
+                                }
+                            }
+                            .padding(start = 16.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            TextMMD(
+                                text = item.slug,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            TextMMD(
+                                text = buildString {
+                                    append("★ ${item.stars}")
+                                    if (item.description.isNotBlank()) {
+                                        append(" · ")
+                                        append(item.description)
+                                    }
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedButtonMMD(
+                            onClick = {
+                                if (busy) return@OutlinedButtonMMD
+                                busy = true
+                                statusMessage = "Linking ${item.slug}…"
+                                Repo.linkInstalledToParsedSource(
+                                    installed = installed,
+                                    parsed = Resolver.ParsedCustomSource(
+                                        sourceType = CustomSourceType.GITHUB,
+                                        owner = item.owner,
+                                        repo = item.repo,
+                                    ),
+                                ) { res ->
+                                    busy = false
+                                    res.onSuccess { onBack() }
+                                        .onFailure { err -> statusMessage = err.message ?: "Link failed" }
+                                }
+                            },
+                            enabled = !busy,
+                            modifier = Modifier.height(44.dp),
+                            border = BorderStroke(2.dp, Color.Black),
+                        ) {
+                            TextMMD("Link", fontSize = 14.sp)
+                        }
+                    }
+                    DottedDivider(Modifier.padding(start = 16.dp))
+                }
             }
         }
     }

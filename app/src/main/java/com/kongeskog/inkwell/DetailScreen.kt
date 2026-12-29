@@ -155,6 +155,16 @@ fun DetailScreen(
                                 },
                             )
                         }
+                        if (app.isCustom) {
+                            DropdownMenuItemMMD(
+                                text = { TextMMD("Remove custom source") },
+                                onClick = {
+                                    menuOpen = false
+                                    Repo.removeCustomRepoByAppKey(app.appKey)
+                                    onBack()
+                                },
+                            )
+                        }
                         if (app.forumUrl != null) {
                             DropdownMenuItemMMD(
                                 text = { TextMMD("Open forum topic") },
@@ -217,7 +227,7 @@ fun DetailScreen(
                                 if (app.authorIsDeveloper) PillBadge("Developer")
                                 if (app.isOnInkApps) PillBadge("InkApps")
                                 if (app.isCurated) PillBadge("Curated")
-                                if (app.isCustom) PillBadge("Custom Repo")
+                                if (app.isCustom) PillBadge("Custom")
                             }
                             val showRating = !app.isCustom && (!app.isCurated || app.effectiveRating != null || app.communityCount > 0)
                             if (showRating) {

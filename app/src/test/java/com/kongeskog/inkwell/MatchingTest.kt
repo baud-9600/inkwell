@@ -48,28 +48,32 @@ class MatchingTest {
     )
 
     @Test
-    fun matchesPreExistingAppsBySha256FdroidIdAndLabel() {
+    fun matchesPreExistingAppsBySha256FdroidIdRepoSlugAndLabel() {
         val shaA = "a".repeat(64)
         val shaB = "b".repeat(64)
         val shaC = "c".repeat(64)
+        val shaD = "d".repeat(64)
 
         val catalog = listOf(
             fakeApp(1, "Calm Car", "https://github.com/kongeskog/calm-car/releases/download/v1.5.1/car.apk", "1.5.1", shaA),
             fakeApp(2, "SchildiChat Legacy - WhatsApp & More", "https://f-droid.org/packages/de.spiritcroc.riotx/", "1.6.0", null),
             fakeApp(3, "Katapult", "https://github.com/gezimos/Katapult/releases", "1.4.0", null),
+            fakeApp(4, "CompactBible", "https://www.slowpixels.com/dl/CompactBible-1.1.5.apk", "1.1.5", null),
         )
         val installed = listOf(
             InstalledAppInfo("com.kongeskog.car", "Car Remote", "1.5.1", 15, "/a.apk", 100L, shaA, emptyList()),
             InstalledAppInfo("de.spiritcroc.riotx", "SchildiChat", "1.5.0", 150, "/b.apk", 100L, shaB, emptyList()),
             InstalledAppInfo("com.gezimos.katapult", "Katapult", "1.3.0", 13, "/c.apk", 100L, shaC, emptyList()),
+            InstalledAppInfo("com.slowpixels.bible", "CompactBible", "1.1.0", 11, "/d.apk", 100L, shaD, emptyList()),
         )
 
         val bindings = Installed.matchBindings(catalog, installed, emptyMap())
-        assertEquals(3, bindings.size)
+        assertEquals(4, bindings.size)
         assertEquals("sha256", bindings["forum:1"]?.linkedBy)
         assertEquals("com.kongeskog.car", bindings["forum:1"]?.packageName)
         assertEquals("fdroid_id", bindings["forum:2"]?.linkedBy)
-        assertEquals("label", bindings["forum:3"]?.linkedBy)
+        assertEquals("repo_slug", bindings["forum:3"]?.linkedBy)
+        assertEquals("label", bindings["forum:4"]?.linkedBy)
     }
 
     @Test
@@ -171,5 +175,174 @@ class MatchingTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun matchesRenamedAndUpdatedAppsByGitHubRepoSlugWithoutCrossMatchingSiblings() {
+        val catalog = listOf(
+            fakeApp(
+                14935,
+                "eInk Audiobook Player",
+                "https://github.com/wanderwildwood/mimidoku/releases/latest/download/mimidoku.apk",
+                version = "1.3.76",
+                checksum = "1".repeat(64),
+            ),
+            fakeApp(
+                15869,
+                "Calculator",
+                "https://github.com/wanderwildwood/soroban/releases/latest/download/soroban.apk",
+                version = "0.2.36",
+                checksum = "2".repeat(64),
+            ),
+            fakeApp(
+                15926,
+                "Clock",
+                "https://github.com/wanderwildwood/tokei/releases/latest/download/tokei.apk",
+                version = "0.2.33",
+                checksum = "3".repeat(64),
+            ),
+        )
+        val installed = listOf(
+            InstalledAppInfo(
+                "com.wanderwildwood.mimidoku",
+                "Audio Reader",
+                "1.3.85",
+                1385L,
+                "/mimidoku.apk",
+                100L,
+                "9".repeat(64), // newer version, different SHA
+                emptyList(),
+            ),
+            InstalledAppInfo(
+                "com.wanderwildwood.soroban",
+                "Abacus",
+                "0.2.40",
+                240L,
+                "/soroban.apk",
+                100L,
+                "8".repeat(64), // newer version, different SHA
+                emptyList(),
+            ),
+            InstalledAppInfo(
+                "com.wanderwildwood.chikei",
+                "Topo",
+                "0.2.27",
+                227L,
+                "/chikei.apk",
+                100L,
+                "7".repeat(64), // NOT in catalog - must NOT match Clock!
+                emptyList(),
+            ),
+        )
+
+        val bindings = Installed.matchBindings(catalog, installed, emptyMap())
+        assertEquals(2, bindings.size)
+        assertEquals("com.wanderwildwood.mimidoku", bindings["forum:14935"]?.packageName)
+        assertEquals("repo_slug", bindings["forum:14935"]?.linkedBy)
+        assertEquals("com.wanderwildwood.soroban", bindings["forum:15869"]?.packageName)
+        assertEquals("repo_slug", bindings["forum:15869"]?.linkedBy)
+        assertNull(bindings["forum:15926"])
+    }
+
+    @Test
+    fun matchesFoldedLabelsAndEinkSuffixesAndPrefersNewerDuplicateListing() {
+        val olderDup = fakeApp(
+            15269,
+            "Messaging",
+            "https://github.com/wanderwildwood/kotozute/releases/latest/download/kotozute.apk",
+            version = "1",
+        ).copy(updatedAt = "2026-09-24T00:00:00Z")
+        val newerDup = fakeApp(
+            15210,
+            "Messaging",
+            "https://github.com/wanderwildwood/kotozute/releases/latest/download/kotozute.apk",
+            version = "1.35.62",
+        ).copy(updatedAt = "2026-12-02T00:00:00Z")
+        val futo = fakeApp(
+            15001,
+            "FUTO Keyboard E-ink Optimized",
+            "https://example.com/futo.apk",
+            version = "0.1.30",
+        )
+        val k9 = fakeApp(
+            15002,
+            "K-9 Mail",
+            "https://example.com/k9.apk",
+            version = "6.8",
+        )
+
+        val installed = listOf(
+            InstalledAppInfo("com.wanderwildwood.kotozute", "Messaging", "1.35.74", 1L, "/k.apk", 1L, "a".repeat(64), emptyList()),
+            InstalledAppInfo("org.futo.inputmethod.latin", "FUTO Keyboard", "0.1.30", 1L, "/f.apk", 1L, "b".repeat(64), emptyList()),
+            InstalledAppInfo("com.fsck.k9", "K9 Mail", "6.8", 1L, "/m.apk", 1L, "c".repeat(64), emptyList()),
+        )
+
+        val bindings = Installed.matchBindings(listOf(olderDup, newerDup, futo, k9), installed, emptyMap())
+        assertEquals("com.wanderwildwood.kotozute", bindings["forum:15210"]?.packageName)
+        assertNull(bindings["forum:15269"])
+        assertEquals("org.futo.inputmethod.latin", bindings["forum:15001"]?.packageName)
+        assertEquals("label", bindings["forum:15001"]?.linkedBy)
+        assertEquals("com.fsck.k9", bindings["forum:15002"]?.packageName)
+        assertEquals("label", bindings["forum:15002"]?.linkedBy)
+    }
+
+    @Test
+    fun storePersistsGitHubFDroidAndCodebergCustomSourcesBackwardsCompatibly() {
+        val dir = Files.createTempDirectory("inkwell-custom-sources-test").toFile()
+        try {
+            val store = Store(dir)
+            // Legacy JSON without sourceType / fdroidPackageId / displayName
+            java.io.File(dir, "custom_repos.json").writeText(
+                """[{"owner":"kongeskog","repo":"ferry","addedAt":100}]""",
+            )
+            val legacy = store.readCustomRepos()
+            assertEquals(1, legacy.size)
+            assertEquals(CustomSourceType.GITHUB, legacy[0].sourceType)
+            assertEquals("custom:kongeskog/ferry", legacy[0].appKey)
+
+            val multi = listOf(
+                CustomRepo("kongeskog", "ferry", 100L, CustomSourceType.GITHUB, null, "Ferry"),
+                CustomRepo("f-droid", "org.fossify.notes", 200L, CustomSourceType.FDROID, "org.fossify.notes", "Notes"),
+                CustomRepo("davidanderlohr", "KompaktCalendar", 300L, CustomSourceType.CODEBERG, null, "Calendar"),
+            )
+            store.writeCustomRepos(multi)
+            val loaded = store.readCustomRepos()
+            assertEquals(multi, loaded)
+            assertEquals("custom:fdroid:org.fossify.notes", loaded[1].appKey)
+            assertEquals("https://f-droid.org/packages/org.fossify.notes/", loaded[1].apkLink)
+            assertEquals("custom:codeberg:davidanderlohr/kompaktcalendar", loaded[2].appKey)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun prefersReleasePackageWhenDebugSiblingIsAlsoInstalled() {
+        val catalog = listOf(
+            fakeApp(
+                15210,
+                "Messaging",
+                "https://github.com/wanderwildwood/kotozute/releases/latest/download/kotozute.apk",
+                version = "1.35.62",
+            ),
+            fakeApp(
+                16001,
+                "Still",
+                "https://example.com/still.apk",
+                version = "0.2.7",
+            ),
+        )
+        val installed = listOf(
+            InstalledAppInfo("com.wanderwildwood.kotozute", "Messaging", "1.35.74", 1L, "/k.apk", 1L, "1".repeat(64), emptyList()),
+            InstalledAppInfo("com.wanderwildwood.kotozute.debug", "Messaging", "1.35.75", 2L, "/kd.apk", 2L, "2".repeat(64), emptyList()),
+            InstalledAppInfo("com.kongeskog.still", "Still", "0.2.7", 1L, "/s.apk", 1L, "3".repeat(64), emptyList()),
+            InstalledAppInfo("com.kongeskog.still.debug", "Still", "0.2.8", 2L, "/sd.apk", 2L, "4".repeat(64), emptyList()),
+        )
+
+        val bindings = Installed.matchBindings(catalog, installed, emptyMap())
+        assertEquals("com.wanderwildwood.kotozute", bindings["forum:15210"]?.packageName)
+        assertEquals("repo_slug", bindings["forum:15210"]?.linkedBy)
+        assertEquals("com.kongeskog.still", bindings["forum:16001"]?.packageName)
+        assertEquals("label", bindings["forum:16001"]?.linkedBy)
     }
 }

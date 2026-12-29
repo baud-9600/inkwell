@@ -49,6 +49,7 @@ private sealed interface Route {
     data object Legal : Route
     data class LinkInstalledApp(val app: CatalogApp) : Route
     data class LinkCatalogApp(val installed: InstalledAppInfo) : Route
+    data class LinkCustomSource(val installed: InstalledAppInfo) : Route
 }
 
 class MainActivity : ComponentActivity() {
@@ -153,6 +154,10 @@ private fun InkWellApp() {
                 installed = top.installed,
                 onBack = ::pop,
             )
+            is Route.LinkCustomSource -> LinkCustomSourceScreen(
+                installed = top.installed,
+                onBack = ::pop,
+            )
             null -> {
                 if (searchOpen) {
                     CondensedSearchScreen(
@@ -215,6 +220,7 @@ private fun InkWellApp() {
                                     listState = installedListState,
                                     onOpenApp = { backStack.add(Route.AppDetail(it.appKey)) },
                                     onLinkPackageToCatalog = { backStack.add(Route.LinkCatalogApp(it)) },
+                                    onLinkPackageToCustomSource = { backStack.add(Route.LinkCustomSource(it)) },
                                 )
                             }
                         }

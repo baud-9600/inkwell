@@ -445,6 +445,7 @@ fun linkedByLabel(linkedBy: String): String = when (linkedBy) {
     "install" -> "Installed via InkWell"
     "fdroid_id" -> "Matched by F-Droid ID"
     "play_id", "package_id" -> "Matched by package ID"
+    "repo_slug" -> "Matched by repo"
     "label" -> "Matched by name"
     "manual" -> "Linked manually"
     else -> "Installed"

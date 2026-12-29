@@ -179,4 +179,55 @@ class ResolverTest {
         assertEquals("owner" to "repo", Resolver.parseCustomGitHubInput("github.com/owner/repo.git"))
         assertNull(Resolver.parseCustomGitHubInput("not-a-repo"))
     }
+
+    @Test
+    fun parsesCustomSourcesForGitHubFDroidAndCodeberg() {
+        val gh = Resolver.parseCustomSourceInput("kongeskog/ferry")
+        assertEquals(Resolver.ParsedCustomSource(CustomSourceType.GITHUB, "kongeskog", "ferry"), gh)
+
+        val fdUrl = Resolver.parseCustomSourceInput("https://f-droid.org/de/packages/org.fossify.notes/")
+        assertEquals(Resolver.ParsedCustomSource(CustomSourceType.FDROID, fdroidPackageId = "org.fossify.notes"), fdUrl)
+
+        val fdPrefix = Resolver.parseCustomSourceInput("fdroid:com.atharok.btremote")
+        assertEquals(Resolver.ParsedCustomSource(CustomSourceType.FDROID, fdroidPackageId = "com.atharok.btremote"), fdPrefix)
+
+        val fdBare = Resolver.parseCustomSourceInput("org.fossify.notes")
+        assertEquals(Resolver.ParsedCustomSource(CustomSourceType.FDROID, fdroidPackageId = "org.fossify.notes"), fdBare)
+
+        val cbUrl = Resolver.parseCustomSourceInput("https://codeberg.org/davidanderlohr/KompaktCalendar/releases")
+        assertEquals(Resolver.ParsedCustomSource(CustomSourceType.CODEBERG, "davidanderlohr", "KompaktCalendar"), cbUrl)
+
+        val cbPrefix = Resolver.parseCustomSourceInput("codeberg:jtaekman/sidespot")
+        assertEquals(Resolver.ParsedCustomSource(CustomSourceType.CODEBERG, "jtaekman", "sidespot"), cbPrefix)
+
+        assertNull(Resolver.parseCustomSourceInput("just-a-word"))
+    }
+
+    @Test
+    fun parsesGitHubRepoSearchResults() {
+        val json = """
+            {
+              "items": [
+                {
+                  "name": "ACBridge",
+                  "owner": {"login": "cybercat"},
+                  "description": "Bridge utility",
+                  "stargazers_count": 42
+                },
+                {
+                  "name": "NoDesc",
+                  "owner": {"login": "someone"},
+                  "description": null,
+                  "stargazers_count": 3
+                }
+              ]
+            }
+        """.trimIndent()
+        val results = Resolver.parseGitHubRepoSearch(json)
+        assertEquals(2, results.size)
+        assertEquals("cybercat/ACBridge", results[0].slug)
+        assertEquals("Bridge utility", results[0].description)
+        assertEquals(42, results[0].stars)
+        assertEquals("", results[1].description)
+    }
 }
