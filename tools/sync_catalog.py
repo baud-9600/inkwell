@@ -582,16 +582,43 @@ def _parse_content_range_start(header: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def _http_head_length(url: str) -> tuple[str, int | None]:
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": USER_AGENT},
+        method="HEAD",
+    )
+    with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
+        return resp.geturl(), opt_int(resp.headers.get("Content-Length"))
+
+
 def inspect_remote_apk_package_name(apk_url: str) -> str | None:
-    """Reads only AndroidManifest.xml from a remote APK via HTTP Range requests (fallback: full zip)."""
+    """Reads only AndroidManifest.xml from a remote APK via explicit HTTP Range requests."""
     try:
-        code, tail, content_range = _http_range_get(apk_url, "bytes=-65536")
+        # Use HEAD first to resolve redirects and obtain Content-Length so we send explicit
+        # `bytes=START-END` ranges (GitHub release CDN / Azure Blob rejects suffix `bytes=-N` with 501).
+        target_url = apk_url
+        total_len: int | None = None
+        try:
+            target_url, total_len = _http_head_length(apk_url)
+        except Exception:
+            total_len = None
+
+        if total_len is not None and total_len > 22:
+            tail_start = max(0, total_len - 65536)
+            code, tail, content_range = _http_range_get(target_url, f"bytes={tail_start}-{total_len - 1}")
+        else:
+            code, tail, content_range = _http_range_get(target_url, "bytes=-65536")
+            tail_start = _parse_content_range_start(content_range)
+
         if code == 200:
             return extract_package_name_from_apk_bytes(tail)
         if code != 206:
             return None
 
-        tail_start = _parse_content_range_start(content_range)
+        parsed_start = _parse_content_range_start(content_range)
+        if parsed_start is not None:
+            tail_start = parsed_start
         if tail_start is None:
             return None
 
@@ -605,7 +632,7 @@ def inspect_remote_apk_package_name(apk_url: str) -> str | None:
         if cd_offset >= tail_start and (cd_offset - tail_start + cd_size) <= len(tail):
             cd_bytes = tail[cd_offset - tail_start:cd_offset - tail_start + cd_size]
         else:
-            c2, cd_bytes, _ = _http_range_get(apk_url, f"bytes={cd_offset}-{cd_offset + cd_size - 1}")
+            c2, cd_bytes, _ = _http_range_get(target_url, f"bytes={cd_offset}-{cd_offset + cd_size - 1}")
             if c2 not in (200, 206):
                 return None
 
@@ -631,17 +658,17 @@ def inspect_remote_apk_package_name(apk_url: str) -> str | None:
         if comp_size <= 0 or comp_size > 2 * 1024 * 1024:
             return None
 
-        c3, local_bytes, _ = _http_range_get(
-            apk_url,
-            f"bytes={local_off}-{local_off + 30 + 256 + comp_size - 1}",
-        )
+        end_off = local_off + 30 + 256 + comp_size - 1
+        if total_len is not None:
+            end_off = min(end_off, total_len - 1)
+        c3, local_bytes, _ = _http_range_get(target_url, f"bytes={local_off}-{end_off}")
         if c3 not in (200, 206) or len(local_bytes) < 30 or local_bytes[:4] != b"PK\x03\x04":
             return None
         l_fname_len, l_extra_len = struct.unpack_from("<HH", local_bytes, 26)
         data_start = 30 + l_fname_len + l_extra_len
         if data_start + comp_size > len(local_bytes):
             c4, local_bytes, _ = _http_range_get(
-                apk_url,
+                target_url,
                 f"bytes={local_off + data_start}-{local_off + data_start + comp_size - 1}",
             )
             if c4 not in (200, 206):
