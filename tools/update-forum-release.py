@@ -136,12 +136,34 @@ def review_matches(
     )
 
 
+_BARE_GH_PR_ISSUE_RE = re.compile(
+    r"(?<![(\[<])(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:pull|issues)/(\d+))(?![A-Za-z0-9_/?#])"
+)
+_BARE_GH_COMPARE_RE = re.compile(
+    r"(?<![(\[<])(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/compare/([A-Za-z0-9._~+-]+\.\.\.[A-Za-z0-9._~+-]+))"
+)
+
+
+def format_notes_for_discourse(notes: str) -> str:
+    """
+    Turns bare GitHub PR/issue/compare URLs into compact Markdown links (`[#3](...)`,
+    `[v1.1.1...v1.1.2](...)`) so Discourse renders them like GitHub instead of expanding
+    each URL into a full page-title inline onebox.
+    """
+    s = notes.strip()
+    if not s:
+        return ""
+    s = _BARE_GH_PR_ISSUE_RE.sub(lambda m: f"[#{m.group(2)}]({m.group(1)})", s)
+    s = _BARE_GH_COMPARE_RE.sub(lambda m: f"[{m.group(2)}]({m.group(1)})", s)
+    return s
+
+
 def merge_audit_post_with_notes(raw_audit: str, notes: str, *, force: bool = False) -> str | None:
     """
     Appends `notes` below `<!-- apk-audit-end -->` in an auto-generated audit comment.
     Returns `None` if notes are blank or the audit post already has release notes (unless `force`).
     """
-    clean_notes = notes.strip()
+    clean_notes = format_notes_for_discourse(notes)
     if not clean_notes:
         return None
     end_idx = raw_audit.find(AUDIT_END)
@@ -603,10 +625,12 @@ def update_forum_release(
         "dry_run": dry_run,
     }
 
+    formatted_notes = format_notes_for_discourse(notes)
+
     if dry_run:
         result["already_current"] = already_current
         result["review_payload"] = payload
-        result["notes_preview"] = notes.strip()
+        result["notes_preview"] = formatted_notes
         return result
 
     if not client.is_authenticated:
@@ -646,7 +670,7 @@ def update_forum_release(
         except ForumError:
             pass
 
-    clean_notes = notes.strip()
+    clean_notes = formatted_notes
     version_changed = (current.get("apk_version") or "").strip() != version.strip()
     if clean_notes:
         # On a checksum-only refresh of an already-published version, skip re-posting duplicate
