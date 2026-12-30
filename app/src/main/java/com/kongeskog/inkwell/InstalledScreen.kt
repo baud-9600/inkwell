@@ -101,6 +101,14 @@ fun InstalledTab(
         }
     }
 
+    // The note goes in above the first row; bring it into view unless the list is scrolled down.
+    val checkWarning = Repo.updateCheckWarning
+    LaunchedEffect(checkWarning) {
+        if (checkWarning != null && listState.firstVisibleItemIndex <= 1) {
+            listState.scrollToItem(0)
+        }
+    }
+
     // Keep other sideloaded apps collapsed by default so Updates & matched apps stay focused.
     var showOther by remember { mutableStateOf(false) }
     var selectedOther by remember { mutableStateOf<InstalledAppInfo?>(null) }
@@ -138,6 +146,16 @@ fun InstalledTab(
         SolidDivider(thickness = 1.dp)
 
         ScrollList(Modifier.weight(1f), state = listState) {
+            if (checkWarning != null) {
+                item(key = "check_warning") {
+                    TextMMD(
+                        text = checkWarning,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                    )
+                    DottedDivider(Modifier.padding(start = 16.dp))
+                }
+            }
             if (totalUpdates > 0) {
                 item(key = "hdr_updates") {
                     SectionHeader("Updates available ($totalUpdates)")
