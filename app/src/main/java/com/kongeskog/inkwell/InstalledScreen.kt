@@ -166,6 +166,7 @@ fun InstalledTab(
                     UpdateAppRow(
                         app = app,
                         candidate = cand,
+                        installedIcon = bindings[app.appKey]?.installedIcon,
                         showIcon = showIcons,
                         onOpen = { onOpenApp(app) },
                         onUpdate = {
@@ -235,6 +236,7 @@ fun InstalledTab(
                     items(otherSideloaded, key = { "oth_${it.packageName}" }) { info ->
                         OtherInstalledRow(
                             info = info,
+                            showIcon = showIcons,
                             onClick = { selectedOther = info },
                             onDelete = { Installer.launchUninstall(context, info.packageName) },
                         )
@@ -523,6 +525,7 @@ private fun InkWellSelfRow(
 private fun UpdateAppRow(
     app: CatalogApp,
     candidate: UpdateCandidate,
+    installedIcon: InstalledIcon?,
     showIcon: Boolean,
     onOpen: () -> Unit,
     onUpdate: () -> Unit,
@@ -536,7 +539,13 @@ private fun UpdateAppRow(
             .padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AppIconBox(name = app.name, iconUrl = app.iconUrl, size = 44.dp, showRemoteIcon = showIcon)
+        AppIconBox(
+            name = app.name,
+            iconUrl = app.iconUrl,
+            size = 44.dp,
+            showIcon = showIcon,
+            installed = installedIcon,
+        )
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             TextMMD(
@@ -595,7 +604,13 @@ private fun UpToDateRow(
             .padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AppIconBox(name = app.name, iconUrl = app.iconUrl, size = 44.dp, showRemoteIcon = showIcon)
+        AppIconBox(
+            name = app.name,
+            iconUrl = app.iconUrl,
+            size = 44.dp,
+            showIcon = showIcon,
+            installed = binding.installedIcon,
+        )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             TextMMD(
@@ -625,6 +640,7 @@ private fun UpToDateRow(
 @Composable
 private fun OtherInstalledRow(
     info: InstalledAppInfo,
+    showIcon: Boolean,
     onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -636,7 +652,13 @@ private fun OtherInstalledRow(
             .padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AppIconBox(name = info.label, iconUrl = null, size = 40.dp, showRemoteIcon = false)
+        AppIconBox(
+            name = info.label,
+            iconUrl = null,
+            size = 40.dp,
+            showIcon = showIcon,
+            installed = InstalledIcon(info.packageName, info.versionCode),
+        )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             TextMMD(

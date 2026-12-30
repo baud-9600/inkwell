@@ -16,6 +16,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.graphics.drawable.toBitmap
 import com.caverock.androidsvg.SVG
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -83,6 +85,27 @@ object ImageCache {
                 pruneDiskIfNeeded()
 
                 mem.put(key, processed)
+                processed
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    private fun installedKey(app: InstalledIcon) = "installed:${app.packageName}:${app.versionCode}"
+
+    fun getInstalledMemory(app: InstalledIcon): Bitmap? = mem.get(installedKey(app))
+
+    /** The installed app's own launcher icon, processed like the catalog icons. No network. */
+    suspend fun loadInstalled(context: Context, app: InstalledIcon): Bitmap? {
+        getInstalledMemory(app)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            try {
+                val size = ImageKind.ICON.maxDim
+                val raw = context.packageManager.getApplicationIcon(app.packageName).toBitmap(size, size)
+                val processed = toEinkMonochrome(raw, ImageKind.ICON.contrast)
+                if (processed !== raw) raw.recycle()
+                mem.put(installedKey(app), processed)
                 processed
             } catch (_: Exception) {
                 null
@@ -222,6 +245,9 @@ object ImageCache {
     }
 }
 
+/** Points at the icon of an installed app; the version makes an update load the new icon. */
+data class InstalledIcon(val packageName: String, val versionCode: Long)
+
 data class EinkIcon(val bitmap: ImageBitmap, val hasOwnFrame: Boolean)
 
 /**
@@ -301,15 +327,22 @@ fun rememberEinkBitmap(url: String?, kind: ImageKind): State<ImageBitmap?> {
     return state
 }
 
+/** The icon at [url], or the [installed] app's own icon when there is none or it can't be loaded. */
 @Composable
-fun rememberEinkIcon(url: String?): State<EinkIcon?> {
-    val state = remember(url) {
-        val cached = if (!url.isNullOrBlank()) ImageCache.getMemory(url, ImageKind.ICON) else null
+fun rememberEinkIcon(url: String?, installed: InstalledIcon? = null): State<EinkIcon?> {
+    val context = LocalContext.current
+    val state = remember(url, installed) {
+        val cached = if (!url.isNullOrBlank()) {
+            ImageCache.getMemory(url, ImageKind.ICON)
+        } else {
+            installed?.let { ImageCache.getInstalledMemory(it) }
+        }
         mutableStateOf(cached?.let { EinkIcon(it.asImageBitmap(), bitmapHasOwnFrame(it)) })
     }
-    LaunchedEffect(url) {
-        if (url.isNullOrBlank() || state.value != null) return@LaunchedEffect
-        val bmp = ImageCache.load(url, ImageKind.ICON)
+    LaunchedEffect(url, installed) {
+        if (state.value != null) return@LaunchedEffect
+        val bmp = url?.ifBlank { null }?.let { ImageCache.load(it, ImageKind.ICON) }
+            ?: installed?.let { ImageCache.loadInstalled(context, it) }
         if (bmp != null) state.value = EinkIcon(bmp.asImageBitmap(), bitmapHasOwnFrame(bmp))
     }
     return state

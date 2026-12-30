@@ -595,7 +595,7 @@ private fun CompactAppRow(
                 name = app.name,
                 iconUrl = app.iconUrl,
                 size = 36.dp,
-                showRemoteIcon = true,
+                installed = Repo.bindings[app.appKey]?.installedIcon,
             )
             Spacer(Modifier.width(10.dp))
         }
@@ -801,7 +801,8 @@ fun AppListRow(
             name = app.name,
             iconUrl = app.iconUrl,
             size = 48.dp,
-            showRemoteIcon = showIcon,
+            showIcon = showIcon,
+            installed = Repo.bindings[app.appKey]?.installedIcon,
         )
         Spacer(Modifier.width(12.dp))
         Column(
