@@ -324,6 +324,184 @@ class SyncCatalogTest(unittest.TestCase):
         self.assertEqual(apps[1]["packageNameHint"], "com.spotify.music")
         self.assertEqual(apps[2]["packageNameHint"], "com.wanderwildwood.mimidoku")
 
+    def test_extract_upstream_source_handles_direct_apks_and_pages(self):
+        self.assertEqual(
+            sc.extract_upstream_source("https://github.com/kongeskog/inkwell/releases/download/v1.2.0/InkWell-1.2.0.apk"),
+            ("github", "kongeskog", "inkwell"),
+        )
+        self.assertEqual(
+            sc.extract_upstream_source("https://github.com/kongeskog/inkwell/releases"),
+            ("github", "kongeskog", "inkwell"),
+        )
+        self.assertEqual(
+            sc.extract_upstream_source("https://codeberg.org/user/app/releases/download/v1.0/app.apk"),
+            ("codeberg", "user", "app"),
+        )
+        self.assertEqual(
+            sc.extract_upstream_source("https://f-droid.org/repo/org.fossify.notes_12.apk"),
+            ("fdroid", "org.fossify.notes", None),
+        )
+        self.assertIsNone(sc.extract_upstream_source("https://example.com/app.apk"))
+
+    def test_pick_upstream_release_from_graphql_prefers_latest_and_falls_back_to_prerelease(self):
+        sha = "b" * 64
+        repo_latest = {
+            "latestRelease": {
+                "tagName": "v2.1.0",
+                "isDraft": False,
+                "isPrerelease": False,
+                "publishedAt": "2026-12-30T20:00:00Z",
+                "releaseAssets": {
+                    "nodes": [
+                        {"name": "app-x86_64.apk", "downloadUrl": "https://gh/x86.apk", "size": 100, "digest": None},
+                        {"name": "app-arm64-v8a.apk", "downloadUrl": "https://gh/arm64.apk", "size": 2048, "digest": f"sha256:{sha}"},
+                    ]
+                },
+            },
+            "releases": {"nodes": []},
+        }
+        picked = sc.pick_upstream_release_from_graphql(repo_latest)
+        self.assertIsNotNone(picked)
+        self.assertEqual(picked["versionName"], "2.1.0")
+        self.assertEqual(picked["downloadUrl"], "https://gh/arm64.apk")
+        self.assertEqual(picked["sha256"], sha)
+        self.assertEqual(picked["sizeBytes"], 2048)
+        self.assertEqual(picked["sourceLabel"], "GitHub")
+        self.assertEqual(picked["assetName"], "app-arm64-v8a.apk")
+
+        repo_prerelease_only = {
+            "latestRelease": None,
+            "releases": {
+                "nodes": [
+                    {
+                        "tagName": "v0.9.0-draft",
+                        "isDraft": True,
+                        "isPrerelease": False,
+                        "publishedAt": "2026-12-30T21:00:00Z",
+                        "releaseAssets": {"nodes": [{"name": "draft.apk", "downloadUrl": "https://gh/d.apk", "size": 1, "digest": None}]},
+                    },
+                    {
+                        "tagName": "v0.8.0-beta1",
+                        "isDraft": False,
+                        "isPrerelease": True,
+                        "publishedAt": "2026-12-29T10:00:00Z",
+                        "releaseAssets": {"nodes": [{"name": "beta.apk", "downloadUrl": "https://gh/beta.apk", "size": 999, "digest": None}]},
+                    },
+                ]
+            },
+        }
+        pre = sc.pick_upstream_release_from_graphql(repo_prerelease_only)
+        self.assertIsNotNone(pre)
+        self.assertEqual(pre["versionName"], "0.8.0-beta1")
+        self.assertEqual(pre["downloadUrl"], "https://gh/beta.apk")
+
+    def test_enrich_upstream_releases_preserves_cache_on_transient_failure(self):
+        apps = [
+            {"appKey": "forum:1", "apkLink": "https://github.com/org/ok/releases/download/v1.0/a.apk"},
+            {"appKey": "forum:2", "apkLink": "https://github.com/org/flaky/releases/download/v1.0/b.apk"},
+            {"appKey": "forum:3", "apkLink": "https://f-droid.org/packages/org.example.app/"},
+        ]
+        prev = [
+            {
+                "appKey": "forum:2",
+                "apkLink": "https://github.com/org/flaky/releases/download/v1.0/b.apk",
+                "upstreamRelease": {
+                    "downloadUrl": "https://github.com/org/flaky/releases/download/v1.1/b.apk",
+                    "versionName": "1.1",
+                    "sourceLabel": "GitHub",
+                },
+            }
+        ]
+
+        def fake_graphql(repos):
+            return {
+                "org/ok": (True, {"downloadUrl": "https://github.com/org/ok/releases/download/v2.0/a.apk", "versionName": "2.0", "sourceLabel": "GitHub"}),
+                "org/flaky": (False, None),
+            }
+
+        def fake_fdroid(pkg):
+            return True, {"downloadUrl": f"https://f-droid.org/repo/{pkg}_5.apk", "versionName": "1.5", "versionCode": 5, "sourceLabel": "F-Droid"}
+
+        count, synced_live = sc.enrich_upstream_releases(
+            apps,
+            prev_apps=prev,
+            resolve_online=True,
+            graphql_fetcher=fake_graphql,
+            codeberg_fetcher=lambda o, r: (True, None),
+            fdroid_fetcher=fake_fdroid,
+        )
+        self.assertTrue(synced_live)
+        self.assertEqual(count, 3)
+        self.assertEqual(apps[0]["upstreamRelease"]["versionName"], "2.0")
+        # Transient error preserved previous cached upstreamRelease
+        self.assertEqual(apps[1]["upstreamRelease"]["versionName"], "1.1")
+        self.assertEqual(apps[2]["upstreamRelease"]["versionCode"], 5)
+
+    def test_fetch_new_forum_apps_checks_page0_and_only_fetches_unknown_topics(self):
+        page0 = {
+            "topic_list": {
+                "topics": [
+                    # Pinned non-app topic (no apk_app_name) -> ignored
+                    {"id": 14039, "slug": "rules", "title": "Rules", "created_at": "2026-04-01T00:00:00Z"},
+                    # Already known app -> must NOT fetch /t/1001.json
+                    {"id": 1001, "slug": "calm-qr", "title": "Calm QR", "apk_app_name": "Calm QR", "created_at": "2026-09-01T00:00:00Z"},
+                    # Brand-new app -> must fetch /t/2001.json
+                    {
+                        "id": 2001,
+                        "slug": "knock-app",
+                        "title": "Knock",
+                        "apk_app_name": "Knock",
+                        "apk_app_category": "utilities",
+                        "apk_mmd_dedicated": True,
+                        "apk_author_is_developer": True,
+                        "created_at": "2026-12-30T23:23:57Z",
+                    },
+                ]
+            }
+        }
+        fetched_tids = []
+
+        def fake_topic(tid):
+            fetched_tids.append(tid)
+            return {
+                "id": tid,
+                "apk_review": {
+                    "id": 555,
+                    "topic_id": tid,
+                    "username": "kongeskog",
+                    "app_name": "Knock",
+                    "app_category": "utilities",
+                    "apk_link": "https://github.com/kongeskog/knock/releases/download/v1.0.0/Knock-1.0.0.apk",
+                    "apk_version": "1.0.0",
+                    "app_description": "Should not be mirrored.",
+                    "known_issues": "Should not be mirrored.",
+                    "apk_checksum": "d" * 64,
+                    "created_at": "2026-12-30T23:23:57Z",
+                    "updated_at": "2026-12-30T23:23:57Z",
+                },
+            }
+
+        new_apps = sc.fetch_new_forum_apps(
+            known_topic_ids={1001},
+            page_fetcher=lambda: page0,
+            topic_fetcher=fake_topic,
+        )
+        self.assertEqual(fetched_tids, [2001])
+        self.assertEqual(len(new_apps), 1)
+        self.assertEqual(new_apps[0]["appKey"], "forum:2001")
+        self.assertEqual(new_apps[0]["name"], "Knock")
+        self.assertEqual(new_apps[0]["description"], sc.LEGACY_DESCRIPTION_NOTICE)
+        self.assertEqual(new_apps[0]["knownIssues"], "")
+        self.assertTrue(new_apps[0]["liveForumText"])
+
+        # When 2001 is already known, zero /t/<id>.json calls are made.
+        fetched_tids.clear()
+        self.assertEqual(
+            sc.fetch_new_forum_apps(known_topic_ids={1001, 2001}, page_fetcher=lambda: page0, topic_fetcher=fake_topic),
+            [],
+        )
+        self.assertEqual(fetched_tids, [])
+
 
 if __name__ == "__main__":
     unittest.main()
