@@ -19,6 +19,7 @@ jobs:
   release:
     name: Build & publish signed APK
     runs-on: ubuntu-latest
+    environment: release
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
