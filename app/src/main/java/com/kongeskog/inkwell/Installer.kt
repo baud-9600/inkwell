@@ -242,10 +242,10 @@ object Installer {
                             packageNameHint = src.fdroidPackageId,
                         )
                     } else {
-                        state = InstallState.Resolving(app.appKey, "Resolving ${src.hostLabel}…")
+                        state = InstallState.Resolving(app.appKey, appString(R.string.resolving_source, src.hostLabel))
                         withContext(Dispatchers.IO) {
                             Repo.resolveAppBlocking(app, preferUpstreamLatest)
-                        } ?: throw IllegalStateException("Could not find a compatible arm64/universal APK release.")
+                        } ?: throw IllegalStateException(appString(R.string.no_compatible_arm64))
                     }
                 }
 
@@ -255,7 +255,7 @@ object Installer {
             } catch (_: InterruptedException) {
                 state = InstallState.Cancelled(app.appKey)
             } catch (e: Exception) {
-                state = InstallState.Failed(app.appKey, e.message?.ifBlank { null } ?: "Install failed")
+                state = InstallState.Failed(app.appKey, e.message?.ifBlank { null } ?: appString(R.string.install_failed))
             }
         }
     }
@@ -276,7 +276,7 @@ object Installer {
             } catch (_: InterruptedException) {
                 state = InstallState.Cancelled(appKey)
             } catch (e: Exception) {
-                state = InstallState.Failed(appKey, e.message?.ifBlank { null } ?: "Download failed")
+                state = InstallState.Failed(appKey, e.message?.ifBlank { null } ?: appString(R.string.download_failed))
             }
         }
     }
@@ -335,7 +335,7 @@ object Installer {
         }
         if (archiveInfo == null || archiveInfo.packageName.isBlank()) {
             finalFile.delete()
-            state = InstallState.Failed(appKey, "Downloaded file is not a valid Android APK.")
+            state = InstallState.Failed(appKey, appString(R.string.not_valid_apk))
             return
         }
 
@@ -477,7 +477,7 @@ object Installer {
     private fun fallbackToViewInstaller(appCtx: Context, appKey: String, apkFile: File) {
         val launched = launchViewInstallFallback(activityRef?.get() ?: appCtx, apkFile)
         if (!launched) {
-            state = InstallState.Failed(appKey, "Could not launch system installer.")
+            state = InstallState.Failed(appKey, appString(R.string.could_not_launch_installer))
         } else {
             // Return UI to idle cleanly; MainActivity.onResume rescans installed apps afterward.
             state = InstallState.Idle
@@ -655,7 +655,7 @@ object Installer {
                         if (commit != null) {
                             fallbackToViewInstaller(context.applicationContext, appKey, commit.apkFile)
                         } else {
-                            state = InstallState.Failed(appKey, "Could not open install confirmation.")
+                            state = InstallState.Failed(appKey, appString(R.string.could_not_open_confirm))
                         }
                     }
                 }
@@ -698,7 +698,7 @@ object Installer {
                 state = InstallState.SignatureConflict(
                     appKey = appKey,
                     existingPackageName = existingPkg,
-                    message = "This app is already installed with a different signature. Uninstall the existing version first, then install again.",
+                    message = appString(R.string.signature_conflict_msg),
                 )
             }
             else -> {
@@ -709,12 +709,12 @@ object Installer {
                 }
                 val reason = when (status) {
                     PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
-                        "Incompatible APK (wrong CPU architecture or Android version)."
+                        appString(R.string.incompatible_apk)
                     PackageInstaller.STATUS_FAILURE_STORAGE ->
-                        "Not enough storage space to install."
+                        appString(R.string.not_enough_storage)
                     PackageInstaller.STATUS_FAILURE_INVALID ->
-                        "Invalid APK file."
-                    else -> statusMsg.ifBlank { "Installation failed (code $status)." }
+                        appString(R.string.invalid_apk)
+                    else -> statusMsg.ifBlank { appString(R.string.install_failed_code, status) }
                 }
                 state = InstallState.Failed(appKey, reason)
             }

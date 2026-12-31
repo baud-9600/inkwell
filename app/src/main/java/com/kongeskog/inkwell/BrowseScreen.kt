@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,32 +82,32 @@ fun HomeTab(
         when {
             allApps.isEmpty() && Repo.catalogLoading -> {
                 CenteredState(
-                    text = Repo.catalogProgress.ifBlank { "Loading community catalog…" },
+                    text = Repo.catalogProgress.ifBlank { stringResource(R.string.loading_community_catalog) },
                     modifier = Modifier.weight(1f),
                     loading = true,
                 )
             }
             allApps.isEmpty() && Repo.catalogError != null -> {
                 CenteredState(
-                    text = "Could not load catalog.\n${Repo.catalogError}",
+                    text = stringResource(R.string.catalog_load_error, Repo.catalogError.orEmpty()),
                     modifier = Modifier.weight(1f),
-                    actionLabel = "Retry",
+                    actionLabel = stringResource(R.string.retry),
                     onAction = { Repo.refreshCatalog() },
                 )
             }
             apps.isEmpty() && filter.hasActiveToggle -> {
                 CenteredState(
-                    text = "No apps match your active filters.",
+                    text = stringResource(R.string.no_apps_active_filters),
                     modifier = Modifier.weight(1f),
-                    actionLabel = "Clear filters",
+                    actionLabel = stringResource(R.string.clear_filters),
                     onAction = { Repo.updateFilter(BrowseFilter(sort = filter.sort)) },
                 )
             }
             apps.isEmpty() -> {
                 CenteredState(
-                    text = "No apps loaded yet.",
+                    text = stringResource(R.string.no_apps_loaded),
                     modifier = Modifier.weight(1f),
-                    actionLabel = "Refresh catalog",
+                    actionLabel = stringResource(R.string.refresh_catalog),
                     onAction = { Repo.refreshCatalog() },
                 )
             }
@@ -198,7 +199,7 @@ fun CondensedSearchScreen(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = "Close search",
+                    contentDescription = stringResource(R.string.close_search),
                     tint = Color.Black,
                 )
             }
@@ -226,7 +227,7 @@ fun CondensedSearchScreen(
                 ) {
                     if (query.isEmpty()) {
                         TextMMD(
-                            text = "Search apps…",
+                            text = stringResource(R.string.search_apps_hint),
                             fontSize = 15.sp,
                             color = Color.Black,
                             maxLines = 1,
@@ -263,7 +264,7 @@ fun CondensedSearchScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Clear,
-                            contentDescription = "Clear search",
+                            contentDescription = stringResource(R.string.clear_search),
                             tint = Color.Black,
                             modifier = Modifier.size(18.dp),
                         )
@@ -290,7 +291,7 @@ fun CondensedSearchScreen(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Tune,
-                    contentDescription = "Filter and sort",
+                    contentDescription = stringResource(R.string.filter_and_sort),
                     tint = if (filterActive) Color.White else Color.Black,
                     modifier = Modifier.size(20.dp),
                 )
@@ -302,16 +303,16 @@ fun CondensedSearchScreen(
         when {
             allApps.isEmpty() && Repo.catalogLoading -> {
                 CenteredState(
-                    text = Repo.catalogProgress.ifBlank { "Loading catalog…" },
+                    text = Repo.catalogProgress.ifBlank { stringResource(R.string.loading_catalog) },
                     modifier = Modifier.weight(1f),
                     loading = true,
                 )
             }
             filtered.isEmpty() -> {
                 CenteredState(
-                    text = if (query.isNotBlank()) "No apps match \"$query\"" else "No apps match your filters",
+                    text = if (query.isNotBlank()) stringResource(R.string.no_apps_match_query, query) else stringResource(R.string.no_apps_match_filters),
                     modifier = Modifier.weight(1f),
-                    actionLabel = if (filter.isNonDefault || query.isNotBlank()) "Clear search" else null,
+                    actionLabel = if (filter.isNonDefault || query.isNotBlank()) stringResource(R.string.clear_search) else null,
                     onAction = {
                         onQueryChange("")
                         onFilterChange(BrowseFilter())
@@ -399,7 +400,7 @@ fun FilterIconButton(
         ) {
             Icon(
                 imageVector = Icons.Outlined.Tune,
-                contentDescription = "Filter and sort",
+                contentDescription = stringResource(R.string.filter_and_sort),
                 tint = if (active) Color.White else Color.Black,
                 modifier = Modifier.size(22.dp),
             )
@@ -427,7 +428,7 @@ fun FilterAndSortBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 TextMMD(
-                    text = "Filter & sort",
+                    text = stringResource(R.string.filter_sort_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
@@ -440,7 +441,7 @@ fun FilterAndSortBottomSheet(
                         contentAlignment = Alignment.Center,
                     ) {
                         TextMMD(
-                            text = "Reset",
+                            text = stringResource(R.string.reset),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                         )
@@ -455,19 +456,19 @@ fun FilterAndSortBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilterTogglePill(
-                    label = "MMD",
+                    label = stringResource(R.string.filter_mmd),
                     selected = filter.mmdOnly,
                     modifier = Modifier.weight(1f),
                     onClick = { onFilterChange(filter.copy(mmdOnly = !filter.mmdOnly)) },
                 )
                 FilterTogglePill(
-                    label = "Direct",
+                    label = stringResource(R.string.filter_direct),
                     selected = filter.directOnly,
                     modifier = Modifier.weight(1f),
                     onClick = { onFilterChange(filter.copy(directOnly = !filter.directOnly)) },
                 )
                 FilterTogglePill(
-                    label = "OSS",
+                    label = stringResource(R.string.filter_oss),
                     selected = filter.ossOnly,
                     modifier = Modifier.weight(1f),
                     onClick = { onFilterChange(filter.copy(ossOnly = !filter.ossOnly)) },
@@ -481,7 +482,7 @@ fun FilterAndSortBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilterTogglePill(
-                    label = "On InkApps",
+                    label = stringResource(R.string.filter_on_inkapps),
                     selected = filter.inkAppsFilter == InkAppsFilter.ONLY_INKAPPS,
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -494,7 +495,7 @@ fun FilterAndSortBottomSheet(
                     },
                 )
                 FilterTogglePill(
-                    label = "Not on InkApps",
+                    label = stringResource(R.string.filter_not_inkapps),
                     selected = filter.inkAppsFilter == InkAppsFilter.NOT_INKAPPS,
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -513,7 +514,7 @@ fun FilterAndSortBottomSheet(
             Spacer(Modifier.height(10.dp))
 
             TextMMD(
-                text = "Sort by",
+                text = stringResource(R.string.sort_by),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
             )
@@ -533,7 +534,7 @@ fun FilterAndSortBottomSheet(
                     )
                     Spacer(Modifier.width(12.dp))
                     TextMMD(
-                        text = option.label,
+                        text = stringResource(option.labelRes),
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = if (option == filter.sort) FontWeight.Bold else FontWeight.Medium,
                     )
@@ -547,7 +548,7 @@ fun FilterAndSortBottomSheet(
                     .fillMaxWidth()
                     .height(48.dp),
             ) {
-                TextMMD("Done", style = MaterialTheme.typography.labelLarge)
+                TextMMD(stringResource(R.string.done), style = MaterialTheme.typography.labelLarge)
             }
             Spacer(Modifier.height(12.dp))
         }
@@ -567,19 +568,22 @@ private fun CompactAppRow(
 ) {
     val src = app.source
     val showRating = !app.isCustom && (!app.isCurated || app.effectiveRating != null || app.communityCount > 0)
+    val categoryLabel = categoryDisplayName(app.category)
+    val ratingLabel = if (showRating) formatRatingSummary(app.effectiveRating, app.communityCount) else ""
+    val ossSuffix = if (src.isOpenSource) stringResource(R.string.suffix_oss)
+        else if (!src.installableDirectly) stringResource(R.string.suffix_external) else ""
     val metaLine = buildString {
-        append(app.displayCategory)
+        append(categoryLabel)
         if (showRating) {
             append(" · ")
-            append(formatRatingSummary(app.effectiveRating, app.communityCount))
+            append(ratingLabel)
         }
         val ver = formatVersionTag(app.apkVersion)
         if (ver.isNotEmpty()) {
             append(" · ")
             append(ver)
         }
-        if (src.isOpenSource) append(" · OSS")
-        else if (!src.installableDirectly) append(" · External")
+        append(ossSuffix)
     }
 
     Row(
@@ -616,14 +620,14 @@ private fun CompactAppRow(
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 if (hasUpdate) {
-                    PillBadge("UPD", filled = true)
+                    PillBadge(stringResource(R.string.badge_upd), filled = true)
                 } else if (isInstalled) {
-                    PillBadge("INST")
+                    PillBadge(stringResource(R.string.badge_inst))
                 }
-                if (app.mmdDedicated) PillBadge("MMD")
-                if (app.isOnInkApps) PillBadge("InkApps")
-                if (app.isCurated) PillBadge("CUR")
-                else if (app.isCustom) PillBadge("REPO")
+                if (app.mmdDedicated) PillBadge(stringResource(R.string.badge_mmd))
+                if (app.isOnInkApps) PillBadge(stringResource(R.string.badge_inkapps))
+                if (app.isCurated) PillBadge(stringResource(R.string.badge_cur))
+                else if (app.isCustom) PillBadge(stringResource(R.string.badge_repo))
             }
             TextMMD(
                 text = metaLine,
@@ -662,15 +666,15 @@ fun CategoriesTab(
 
     if (allApps.isEmpty() && Repo.catalogLoading) {
         CenteredState(
-            text = Repo.catalogProgress.ifBlank { "Loading categories…" },
+            text = Repo.catalogProgress.ifBlank { stringResource(R.string.loading_categories) },
             loading = true,
         )
         return
     }
     if (counts.isEmpty()) {
         CenteredState(
-            text = "No categories loaded yet.",
-            actionLabel = "Refresh catalog",
+            text = stringResource(R.string.no_categories_loaded),
+            actionLabel = stringResource(R.string.refresh_catalog),
             onAction = { Repo.refreshCatalog() },
         )
         return
@@ -680,7 +684,7 @@ fun CategoriesTab(
         items(counts, key = { it.key }) { (key, count) ->
             CategoryRow(
                 categoryKey = key,
-                label = CategoryMeta.displayName(key),
+                label = categoryDisplayName(key),
                 count = count,
                 onClick = { onOpenCategory(key) },
             )
@@ -716,7 +720,7 @@ fun CategoryDetailScreen(
 
     Column(Modifier.fillMaxSize()) {
         InkAppBar(
-            title = "${CategoryMeta.displayName(categoryKey)} (${apps.size})",
+            title = stringResource(R.string.category_title, categoryDisplayName(categoryKey), apps.size),
             onBack = onBack,
             actions = {
                 FilterIconButton(
@@ -729,9 +733,9 @@ fun CategoryDetailScreen(
 
         if (apps.isEmpty()) {
             CenteredState(
-                text = if (filter.hasActiveToggle) "No apps match your active filters in this category." else "No apps in this category.",
+                text = if (filter.hasActiveToggle) stringResource(R.string.no_apps_category_filters) else stringResource(R.string.no_apps_category),
                 modifier = Modifier.weight(1f),
-                actionLabel = if (filter.hasActiveToggle) "Clear filters" else null,
+                actionLabel = if (filter.hasActiveToggle) stringResource(R.string.clear_filters) else null,
                 onAction = if (filter.hasActiveToggle) {
                     { Repo.updateFilter(BrowseFilter(sort = filter.sort)) }
                 } else {
@@ -776,11 +780,13 @@ fun AppListRow(
 ) {
     val src = app.source
     val showRating = !app.isCustom && (!app.isCurated || app.effectiveRating != null || app.communityCount > 0)
+    val categoryLabel = categoryDisplayName(app.category)
+    val ratingLabel = if (showRating) formatRatingSummary(app.effectiveRating, app.communityCount) else ""
     val metaLine = buildString {
-        append(app.displayCategory)
+        append(categoryLabel)
         if (showRating) {
             append(" · ")
-            append(formatRatingSummary(app.effectiveRating, app.communityCount))
+            append(ratingLabel)
         }
         val ver = formatVersionTag(app.apkVersion)
         if (ver.isNotEmpty()) {
@@ -827,16 +833,16 @@ fun AppListRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (hasUpdate) {
-                    PillBadge("UPDATE", filled = true)
+                    PillBadge(stringResource(R.string.badge_update), filled = true)
                 } else if (isInstalled) {
-                    PillBadge("INSTALLED")
+                    PillBadge(stringResource(R.string.badge_installed))
                 }
-                if (app.mmdDedicated) PillBadge("MMD")
-                if (app.isOnInkApps) PillBadge("INKAPPS")
-                if (src.isOpenSource) PillBadge("OSS")
-                if (!src.installableDirectly) PillBadge("EXTERNAL")
-                if (app.isCurated) PillBadge("CURATED")
-                if (app.isCustom) PillBadge("CUSTOM")
+                if (app.mmdDedicated) PillBadge(stringResource(R.string.badge_mmd))
+                if (app.isOnInkApps) PillBadge(stringResource(R.string.badge_inkapps_upper))
+                if (src.isOpenSource) PillBadge(stringResource(R.string.filter_oss))
+                if (!src.installableDirectly) PillBadge(stringResource(R.string.badge_external))
+                if (app.isCurated) PillBadge(stringResource(R.string.badge_curated_upper))
+                if (app.isCustom) PillBadge(stringResource(R.string.badge_custom_upper))
             }
         }
         Icon(

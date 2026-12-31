@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -117,9 +118,9 @@ fun InstalledTab(
     Column(Modifier.fillMaxSize()) {
         // Stable single-button update header (no shifting status lines popping in/out)
         val checkButtonLabel = when {
-            Repo.checkingUpdates -> Repo.updateCheckStatus.ifBlank { "Checking for updates…" }
-            Repo.updateCheckStatus.isNotBlank() -> "Check for updates · ${Repo.updateCheckStatus}"
-            else -> "Check for updates"
+            Repo.checkingUpdates -> Repo.updateCheckStatus.ifBlank { stringResource(R.string.checking_updates) }
+            Repo.updateCheckStatus.isNotBlank() -> stringResource(R.string.check_for_updates_progress, Repo.updateCheckStatus)
+            else -> stringResource(R.string.check_for_updates)
         }
         Row(
             modifier = Modifier
@@ -158,7 +159,7 @@ fun InstalledTab(
             }
             if (totalUpdates > 0) {
                 item(key = "hdr_updates") {
-                    SectionHeader("Updates available ($totalUpdates)")
+                    SectionHeader(stringResource(R.string.updates_available, totalUpdates))
                 }
                 if (selfHasUpdate) {
                     item(key = "upd_self_inkwell") {
@@ -198,7 +199,7 @@ fun InstalledTab(
             }
 
             item(key = "hdr_installed") {
-                SectionHeader("Installed ($installedSectionCount)")
+                SectionHeader(stringResource(R.string.installed_count, installedSectionCount))
             }
 
             if (!selfHasUpdate) {
@@ -238,12 +239,12 @@ fun InstalledTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         TextMMD(
-                            text = "Other sideloaded apps (${otherSideloaded.size})",
+                            text = stringResource(R.string.other_sideloaded, otherSideloaded.size),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                         )
                         TextMMD(
-                            text = if (showOther) "Hide ▲" else "Show ▼",
+                            text = if (showOther) stringResource(R.string.hide) else stringResource(R.string.show),
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Bold,
                         )
@@ -284,7 +285,7 @@ fun InstalledTab(
                     style = MaterialTheme.typography.bodySmall,
                 )
                 TextMMD(
-                    text = Repo.selfUpdateStatus ?: "Updates via github.com/kongeskog/inkwell",
+                    text = Repo.selfUpdateStatus ?: stringResource(R.string.updates_via_github),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(4.dp))
@@ -297,7 +298,7 @@ fun InstalledTab(
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                     ) {
                         TextMMD(
-                            text = "Update to ${formatVersionTag(selfRelease.versionName)}",
+                            text = stringResource(R.string.update_to, formatVersionTag(selfRelease.versionName)),
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
@@ -307,7 +308,7 @@ fun InstalledTab(
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                         border = BorderStroke(2.dp, Color.Black),
                     ) {
-                        TextMMD("Check for update", style = MaterialTheme.typography.labelLarge)
+                        TextMMD(stringResource(R.string.check_for_update), style = MaterialTheme.typography.labelLarge)
                     }
                 }
                 OutlinedButtonMMD(
@@ -318,13 +319,13 @@ fun InstalledTab(
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     border = BorderStroke(2.dp, Color.Black),
                 ) {
-                    TextMMD("Uninstall InkWell", style = MaterialTheme.typography.labelLarge)
+                    TextMMD(stringResource(R.string.uninstall_inkwell), style = MaterialTheme.typography.labelLarge)
                 }
                 ButtonMMD(
                     onClick = { inkwellSheetOpen = false },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                 ) {
-                    TextMMD("Close", style = MaterialTheme.typography.labelLarge)
+                    TextMMD(stringResource(R.string.close), style = MaterialTheme.typography.labelLarge)
                 }
                 Spacer(Modifier.height(12.dp))
             }
@@ -358,8 +359,8 @@ fun InstalledTab(
                     )
                 }
                 TextMMD(
-                    text = if (perms.isOffline) "Offline (no Internet permission)"
-                    else "Permissions: ${perms.groups.joinToString(", ").ifBlank { "Standard" }}",
+                    text = if (perms.isOffline) stringResource(R.string.offline_no_internet_perm)
+                    else stringResource(R.string.permissions_summary, perms.groups.joinToString(", ").ifBlank { stringResource(R.string.standard_perms) }),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(4.dp))
@@ -370,7 +371,7 @@ fun InstalledTab(
                     },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                 ) {
-                    TextMMD("Link to GitHub / F-Droid", style = MaterialTheme.typography.labelLarge)
+                    TextMMD(stringResource(R.string.link_to_github_fdroid), style = MaterialTheme.typography.labelLarge)
                 }
                 OutlinedButtonMMD(
                     onClick = {
@@ -380,7 +381,7 @@ fun InstalledTab(
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     border = BorderStroke(2.dp, Color.Black),
                 ) {
-                    TextMMD("Link to catalog app", style = MaterialTheme.typography.labelLarge)
+                    TextMMD(stringResource(R.string.link_to_catalog), style = MaterialTheme.typography.labelLarge)
                 }
                 OutlinedButtonMMD(
                     onClick = {
@@ -390,7 +391,7 @@ fun InstalledTab(
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     border = BorderStroke(2.dp, Color.Black),
                 ) {
-                    TextMMD("Open app", style = MaterialTheme.typography.labelLarge)
+                    TextMMD(stringResource(R.string.open_app), style = MaterialTheme.typography.labelLarge)
                 }
                 OutlinedButtonMMD(
                     onClick = {
@@ -400,14 +401,14 @@ fun InstalledTab(
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     border = BorderStroke(2.dp, Color.Black),
                 ) {
-                    TextMMD("Uninstall", style = MaterialTheme.typography.labelLarge)
+                    TextMMD(stringResource(R.string.uninstall), style = MaterialTheme.typography.labelLarge)
                 }
                 OutlinedButtonMMD(
                     onClick = { selectedOther = null },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     border = BorderStroke(2.dp, Color.Black),
                 ) {
-                    TextMMD("Cancel", style = MaterialTheme.typography.labelLarge)
+                    TextMMD(stringResource(R.string.cancel), style = MaterialTheme.typography.labelLarge)
                 }
                 Spacer(Modifier.height(12.dp))
             }
@@ -463,7 +464,7 @@ private fun InkWellSelfRow(
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                     )
-                    PillBadge("THIS APP")
+                    PillBadge(stringResource(R.string.this_app_badge))
                 }
                 val sub = when {
                     !updateVersion.isNullOrBlank() ->
@@ -485,13 +486,13 @@ private fun InkWellSelfRow(
                     modifier = Modifier.height(42.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                 ) {
-                    TextMMD("Update", fontSize = 13.sp, maxLines = 1)
+                    TextMMD(stringResource(R.string.badge_update), fontSize = 13.sp, maxLines = 1)
                 }
             }
             IconButton(onClick = onDelete) {
                 Icon(
                     imageVector = Icons.Outlined.DeleteOutline,
-                    contentDescription = "Uninstall InkWell",
+                    contentDescription = stringResource(R.string.uninstall_inkwell),
                     tint = Color.Black,
                 )
             }
@@ -511,12 +512,15 @@ private fun InkWellSelfRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextMMD(
-                    text = "Downloading ${formatBytes(installState.bytesRead)}" +
-                        if (pct != null) " ($pct%)" else "",
+                    text = stringResource(
+                        R.string.downloading_bytes,
+                        formatBytes(installState.bytesRead),
+                        if (pct != null) stringResource(R.string.downloading_percent, pct) else "",
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 TextMMD(
-                    text = "Cancel",
+                    text = stringResource(R.string.cancel),
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.clickable { Installer.cancelActive() }.padding(4.dp),
@@ -525,7 +529,7 @@ private fun InkWellSelfRow(
         } else if (installState is InstallState.Verifying || installState is InstallState.Installing) {
             Spacer(Modifier.height(6.dp))
             TextMMD(
-                text = if (installState is InstallState.Verifying) "Verifying APK…" else "Confirm install on system prompt…",
+                text = if (installState is InstallState.Verifying) stringResource(R.string.verifying_apk) else stringResource(R.string.confirm_install_prompt),
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.Bold,
             )
@@ -587,12 +591,12 @@ private fun UpdateAppRow(
             modifier = Modifier.height(42.dp),
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
         ) {
-            TextMMD("Update", fontSize = 13.sp, maxLines = 1)
+            TextMMD(stringResource(R.string.badge_update), fontSize = 13.sp, maxLines = 1)
         }
         IconButton(onClick = onDelete) {
             Icon(
                 imageVector = Icons.Outlined.DeleteOutline,
-                contentDescription = "Uninstall ${app.name}",
+                contentDescription = stringResource(R.string.uninstall_named, app.name),
                 tint = Color.Black,
             )
         }
@@ -610,9 +614,9 @@ private fun UpToDateRow(
 ) {
     val showAlias = !installedLabel.isNullOrBlank() && !Installed.labelsMatch(app.name, installedLabel)
     val subLine = if (showAlias) {
-        "${formatVersionTag(binding.installedVersionName)} · Installed as $installedLabel"
+        stringResource(R.string.installed_version_alias, formatVersionTag(binding.installedVersionName), installedLabel.orEmpty())
     } else {
-        "${formatVersionTag(binding.installedVersionName)} · ${linkedByLabel(binding.linkedBy)}"
+        stringResource(R.string.installed_version_linked, formatVersionTag(binding.installedVersionName), linkedByLabel(binding.linkedBy))
     }
     Row(
         modifier = Modifier
@@ -648,7 +652,7 @@ private fun UpToDateRow(
         IconButton(onClick = onDelete) {
             Icon(
                 imageVector = Icons.Outlined.DeleteOutline,
-                contentDescription = "Uninstall ${app.name}",
+                contentDescription = stringResource(R.string.uninstall_named, app.name),
                 tint = Color.Black,
             )
         }
@@ -696,7 +700,7 @@ private fun OtherInstalledRow(
         IconButton(onClick = onDelete) {
             Icon(
                 imageVector = Icons.Outlined.DeleteOutline,
-                contentDescription = "Uninstall ${info.label}",
+                contentDescription = stringResource(R.string.uninstall_named, info.label),
                 tint = Color.Black,
             )
         }
@@ -718,13 +722,13 @@ fun LinkCatalogAppScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        InkAppBar(title = "Link ${installed.label}", onBack = onBack)
+        InkAppBar(title = stringResource(R.string.link_catalog_title, installed.label), onBack = onBack)
         SolidDivider(thickness = 2.dp)
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
             TextFieldMMD(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { TextMMD("Filter catalog apps") },
+                placeholder = { TextMMD(stringResource(R.string.filter_catalog_apps)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -752,7 +756,7 @@ fun LinkCatalogAppScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         TextMMD(
-                            text = "${app.displayCategory} · ${formatVersionTag(app.apkVersion)}",
+                            text = "${categoryDisplayName(app.category)} · ${formatVersionTag(app.apkVersion)}",
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -766,7 +770,7 @@ fun LinkCatalogAppScreen(
                         modifier = Modifier.height(44.dp),
                         border = BorderStroke(2.dp, Color.Black),
                     ) {
-                        TextMMD("Link", fontSize = 14.sp)
+                        TextMMD(stringResource(R.string.link), fontSize = 14.sp)
                     }
                 }
                 DottedDivider(Modifier.padding(start = 16.dp))
@@ -780,6 +784,7 @@ fun LinkCustomSourceScreen(
     installed: InstalledAppInfo,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
@@ -788,7 +793,7 @@ fun LinkCustomSourceScreen(
     val searchTerm = input.trim().ifBlank { installed.label }
 
     Column(Modifier.fillMaxSize()) {
-        InkAppBar(title = "Track ${installed.label}", onBack = onBack)
+        InkAppBar(title = stringResource(R.string.track_title, installed.label), onBack = onBack)
         SolidDivider(thickness = 2.dp)
 
         ScrollList(Modifier.weight(1f)) {
@@ -807,7 +812,7 @@ fun LinkCustomSourceScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     TextMMD(
-                        text = "Link this installed app to F-Droid, GitHub, or Codeberg so InkWell can track and install updates for it.",
+                        text = stringResource(R.string.link_custom_desc),
                         style = MaterialTheme.typography.bodySmall,
                         lineHeight = 20.sp,
                     )
@@ -830,12 +835,12 @@ fun LinkCustomSourceScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             TextMMD(
-                                text = "F-Droid (1-tap lookup)",
+                                text = stringResource(R.string.fdroid_quick_title),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                             )
                             TextMMD(
-                                text = "Checks f-droid.org for ${installed.packageName} automatically.",
+                                text = stringResource(R.string.fdroid_quick_desc, installed.packageName),
                                 style = MaterialTheme.typography.bodySmall,
                                 lineHeight = 20.sp,
                             )
@@ -843,13 +848,13 @@ fun LinkCustomSourceScreen(
                                 onClick = {
                                     if (busy) return@OutlinedButtonMMD
                                     busy = true
-                                    statusMessage = "Checking F-Droid for ${installed.packageName}…"
+                                    statusMessage = context.getString(R.string.checking_fdroid, installed.packageName)
                                     Repo.checkAndLinkInstalledViaFDroid(installed) { res ->
                                         busy = false
                                         res.onSuccess {
                                             onBack()
                                         }.onFailure { err ->
-                                            statusMessage = err.message ?: "Not found on F-Droid."
+                                            statusMessage = err.message ?: context.getString(R.string.not_found_fdroid)
                                         }
                                     }
                                 },
@@ -858,7 +863,7 @@ fun LinkCustomSourceScreen(
                                 border = BorderStroke(2.dp, Color.Black),
                             ) {
                                 TextMMD(
-                                    text = if (busy) "Working…" else "Check & link via F-Droid",
+                                    text = if (busy) stringResource(R.string.working) else stringResource(R.string.check_link_fdroid),
                                     style = MaterialTheme.typography.labelLarge,
                                     maxLines = 1,
                                 )
@@ -876,7 +881,7 @@ fun LinkCustomSourceScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     TextMMD(
-                        text = "GitHub, Codeberg, or F-Droid URL",
+                        text = stringResource(R.string.source_url_label),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                     )
@@ -886,7 +891,7 @@ fun LinkCustomSourceScreen(
                             input = it
                             statusMessage = null
                         },
-                        placeholder = { TextMMD("owner/repo or URL") },
+                        placeholder = { TextMMD(stringResource(R.string.owner_repo_hint)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -894,13 +899,13 @@ fun LinkCustomSourceScreen(
                         onClick = {
                             if (busy) return@ButtonMMD
                             busy = true
-                            statusMessage = "Checking release…"
+                            statusMessage = context.getString(R.string.checking_release)
                             Repo.linkInstalledToCustomSource(installed, input) { res ->
                                 busy = false
                                 res.onSuccess {
                                     onBack()
                                 }.onFailure { err ->
-                                    statusMessage = err.message ?: "Invalid source"
+                                    statusMessage = err.message ?: context.getString(R.string.invalid_source)
                                 }
                             }
                         },
@@ -908,7 +913,7 @@ fun LinkCustomSourceScreen(
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                     ) {
                         TextMMD(
-                            text = if (busy) "Linking…" else "Link source",
+                            text = if (busy) stringResource(R.string.linking) else stringResource(R.string.link_source),
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
@@ -916,18 +921,18 @@ fun LinkCustomSourceScreen(
                         onClick = {
                             if (busy) return@OutlinedButtonMMD
                             busy = true
-                            statusMessage = "Searching GitHub for \"$searchTerm\"…"
+                            statusMessage = context.getString(R.string.searching_github, searchTerm)
                             Repo.searchGitHubRepos(searchTerm) { res ->
                                 busy = false
                                 res.onSuccess { list ->
                                     searchResults = list
                                     statusMessage = if (list.isEmpty()) {
-                                        "No GitHub repositories found for \"$searchTerm\"."
+                                        context.getString(R.string.no_github_repos, searchTerm)
                                     } else {
                                         null
                                     }
                                 }.onFailure { err ->
-                                    statusMessage = err.message ?: "GitHub search failed"
+                                    statusMessage = err.message ?: context.getString(R.string.github_search_failed)
                                 }
                             }
                         },
@@ -936,7 +941,7 @@ fun LinkCustomSourceScreen(
                         border = BorderStroke(2.dp, Color.Black),
                     ) {
                         TextMMD(
-                            text = "Search GitHub for \"$searchTerm\"",
+                            text = stringResource(R.string.search_github_for, searchTerm),
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -955,7 +960,7 @@ fun LinkCustomSourceScreen(
 
             if (searchResults.isNotEmpty()) {
                 item(key = "hdr_gh_results") {
-                    SectionHeader("GitHub repositories (${searchResults.size})")
+                    SectionHeader(stringResource(R.string.github_repos_header, searchResults.size))
                 }
                 items(searchResults, key = { "gh_${it.slug.lowercase()}" }) { item ->
                     Row(
@@ -964,7 +969,7 @@ fun LinkCustomSourceScreen(
                             .height(78.dp)
                             .clickable(enabled = !busy) {
                                 busy = true
-                                statusMessage = "Linking ${item.slug}…"
+                                statusMessage = context.getString(R.string.linking_slug, item.slug)
                                 Repo.linkInstalledToParsedSource(
                                     installed = installed,
                                     parsed = Resolver.ParsedCustomSource(
@@ -975,7 +980,7 @@ fun LinkCustomSourceScreen(
                                 ) { res ->
                                     busy = false
                                     res.onSuccess { onBack() }
-                                        .onFailure { err -> statusMessage = err.message ?: "Link failed" }
+                                        .onFailure { err -> statusMessage = err.message ?: context.getString(R.string.link_failed) }
                                 }
                             }
                             .padding(start = 16.dp, end = 4.dp),
@@ -1007,7 +1012,7 @@ fun LinkCustomSourceScreen(
                             onClick = {
                                 if (busy) return@OutlinedButtonMMD
                                 busy = true
-                                statusMessage = "Linking ${item.slug}…"
+                                statusMessage = context.getString(R.string.linking_slug, item.slug)
                                 Repo.linkInstalledToParsedSource(
                                     installed = installed,
                                     parsed = Resolver.ParsedCustomSource(
@@ -1018,14 +1023,14 @@ fun LinkCustomSourceScreen(
                                 ) { res ->
                                     busy = false
                                     res.onSuccess { onBack() }
-                                        .onFailure { err -> statusMessage = err.message ?: "Link failed" }
+                                        .onFailure { err -> statusMessage = err.message ?: context.getString(R.string.link_failed) }
                                 }
                             },
                             enabled = !busy,
                             modifier = Modifier.height(44.dp),
                             border = BorderStroke(2.dp, Color.Black),
                         ) {
-                            TextMMD("Link", fontSize = 14.sp)
+                            TextMMD(stringResource(R.string.link), fontSize = 14.sp)
                         }
                     }
                     DottedDivider(Modifier.padding(start = 16.dp))

@@ -76,7 +76,7 @@ object ForumApi {
         val topics = ArrayList<CategoryTopic>()
         var catPage = 0
         while (catPage < MAX_CAT_PAGES) {
-            onProgress("Loading topics (page ${catPage + 1})…")
+            onProgress(appString(R.string.loading_topics_page, catPage + 1))
             val url = "$BASE/c/sideloaded-apps-ranking/28.json?order=created&page=$catPage"
             val resp = Net.get(url)
             val parsed = parseCategoryPage(resp.body)
@@ -89,7 +89,7 @@ object ForumApi {
         val reviews = ArrayList<RawReview>()
         var revPage = 0
         while (revPage < MAX_REVIEW_PAGES) {
-            onProgress("Loading catalog (${reviews.size} apps)…")
+            onProgress(appString(R.string.loading_catalog_apps, reviews.size))
             val url = "$BASE/sideloaded-apps/reviews.json?page=$revPage"
             val resp = Net.get(url)
             val parsed = parseReviewsPage(resp.body)

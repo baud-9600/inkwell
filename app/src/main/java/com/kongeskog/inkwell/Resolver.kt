@@ -664,15 +664,29 @@ object Resolver {
     ): String? {
         if (failures.isEmpty()) return null
         val http = failures.filterIsInstance<HttpError>()
-        val missed = if (failures.size == 1) "1 app wasn't checked." else "${failures.size} apps weren't checked."
+        val missed = if (failures.size == 1) {
+            appStringOr(R.string.unchecked_missed_one, "1 app wasn't checked.")
+        } else {
+            appStringOr(R.string.unchecked_missed_many, "${failures.size} apps weren't checked.", failures.size)
+        }
         val limitReset = http.mapNotNull { it.gitHubLimitResetAt }.maxOrNull()
         return when {
             hasToken && http.any { it.code == 401 } ->
-                "$missed GitHub did not accept the token in Settings."
-            limitReset != null ->
-                "$missed GitHub's hourly limit is used up. Try again after ${formatTime(limitReset)}" +
-                    if (hasToken) "." else ", or add a GitHub token in Settings."
-            else -> "$missed Try again later."
+                appStringOr(R.string.unchecked_token, "$missed GitHub did not accept the token in Settings.", missed)
+            limitReset != null -> {
+                val resetTime = formatTime(limitReset)
+                appStringOr(
+                    R.string.unchecked_limit_base,
+                    "$missed GitHub's hourly limit is used up. Try again after $resetTime",
+                    missed,
+                    resetTime,
+                ) + if (hasToken) {
+                    appStringOr(R.string.unchecked_limit_token, ".")
+                } else {
+                    appStringOr(R.string.unchecked_limit_notoken, ", or add a GitHub token in Settings.")
+                }
+            }
+            else -> appStringOr(R.string.unchecked_later, "$missed Try again later.", missed)
         }
     }
 

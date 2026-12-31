@@ -83,7 +83,7 @@ object Net {
             val code = conn.responseCode
             if (code !in 200..299) throw HttpError(code, friendlyMessage(code, conn.url.host))
             val length = conn.contentLengthLong
-            if (length > maxBytes) throw IOException("Image too large (${length / 1024} KB)")
+            if (length > maxBytes) throw IOException(appStringOr(R.string.image_too_large, "Image too large (${length / 1024} KB)", length / 1024))
             val out = java.io.ByteArrayOutputStream()
             conn.inputStream.use { input ->
                 val buf = ByteArray(16 * 1024)
@@ -92,7 +92,7 @@ object Net {
                     val n = input.read(buf)
                     if (n < 0) break
                     total += n
-                    if (total > maxBytes) throw IOException("Response exceeded size limit")
+                    if (total > maxBytes) throw IOException(appStringOr(R.string.response_too_large, "Response exceeded size limit"))
                     out.write(buf, 0, n)
                 }
             }
@@ -133,7 +133,7 @@ object Net {
                     val buf = ByteArray(64 * 1024)
                     while (true) {
                         if (isCancelled() || Thread.currentThread().isInterrupted) {
-                            throw InterruptedException("Download cancelled")
+                            throw InterruptedException(appStringOr(R.string.download_cancelled, "Download cancelled"))
                         }
                         val n = input.read(buf)
                         if (n < 0) break
@@ -146,7 +146,7 @@ object Net {
             }
             if (total > 0 && read != total) {
                 dest.delete()
-                throw IOException("Incomplete download ($read of $total bytes)")
+                throw IOException(appStringOr(R.string.incomplete_download, "Incomplete download ($read of $total bytes)", read, total))
             }
             return DownloadResult(dest, digest.digest().toHex(), read)
         } catch (t: Throwable) {
@@ -179,7 +179,7 @@ object Net {
                 val location = conn.getHeaderField("Location")
                 conn.disconnect()
                 if (location.isNullOrBlank()) {
-                    throw HttpError(code, "Redirect without Location header")
+                    throw HttpError(code, appStringOr(R.string.redirect_no_location, "Redirect without Location header"))
                 }
                 val resolved = URI(currentUrl).resolve(location).toString()
                 val nextHost = hostOf(resolved)
@@ -192,7 +192,7 @@ object Net {
             }
             return conn
         }
-        throw IOException("Too many redirects for $startUrl")
+        throw IOException(appStringOr(R.string.too_many_redirects, "Too many redirects for $startUrl", startUrl))
     }
 
     private fun hostOf(url: String): String = try {
@@ -208,11 +208,15 @@ object Net {
     }
 
     private fun friendlyMessage(code: Int, host: String): String = when (code) {
-        401, 403 -> if (host.contains("github")) "GitHub rate limit or token error ($code)" else "Access refused ($code)"
-        404 -> "Not found ($code)"
-        429 -> "Too many requests. Wait a moment."
-        in 500..599 -> "Server unavailable ($code)"
-        else -> "Request failed ($code)"
+        401, 403 -> if (host.contains("github")) {
+            appStringOr(R.string.rate_limit_or_token, "GitHub rate limit or token error ($code)", code)
+        } else {
+            appStringOr(R.string.access_refused, "Access refused ($code)", code)
+        }
+        404 -> appStringOr(R.string.not_found_code, "Not found ($code)", code)
+        429 -> appStringOr(R.string.too_many_requests, "Too many requests. Wait a moment.")
+        in 500..599 -> appStringOr(R.string.server_unavailable, "Server unavailable ($code)", code)
+        else -> appStringOr(R.string.request_failed, "Request failed ($code)", code)
     }
 
     private fun log(msg: String) {

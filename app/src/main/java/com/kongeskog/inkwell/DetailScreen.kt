@@ -47,6 +47,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,8 +74,8 @@ fun DetailScreen(
     val app = Repo.catalog.firstOrNull { it.appKey == appKey }
     if (app == null) {
         Column(Modifier.fillMaxSize()) {
-            InkAppBar("App", onBack = onBack)
-            CenteredState("This app is no longer in the catalog.", actionLabel = "Go back", onAction = onBack)
+            InkAppBar(stringResource(R.string.app_title), onBack = onBack)
+            CenteredState(stringResource(R.string.app_not_in_catalog), actionLabel = stringResource(R.string.go_back), onAction = onBack)
         }
         return
     }
@@ -137,22 +138,22 @@ fun DetailScreen(
             actions = {
                 Box {
                     IconButton(onClick = { menuOpen = true }) {
-                        Icon(Icons.Outlined.MoreVert, contentDescription = "More options", tint = Color.Black)
+                        Icon(Icons.Outlined.MoreVert, contentDescription = stringResource(R.string.more_options), tint = Color.Black)
                     }
                     DropdownMenuMMD(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         if (src.githubRepoSlug != null || src.codebergRepoSlug != null || src is InstallSource.FDroidPackage || (src is InstallSource.DirectApk && src.fdroidPackageId != null)) {
                             DropdownMenuItemMMD(
-                                text = { TextMMD("Check latest release") },
+                                text = { TextMMD(stringResource(R.string.menu_check_latest)) },
                                 onClick = {
                                     menuOpen = false
                                     checkingUpstream = true
-                                    resolveNote = "Checking upstream release…"
+                                    resolveNote = context.getString(R.string.checking_upstream)
                                     Repo.resolveAppAsync(app, preferUpstreamLatest = true) { res, err ->
                                         checkingUpstream = false
                                         resolveNote = if (res != null) {
-                                            "Latest on ${res.sourceLabel}: ${formatVersionTag(res.versionName)}"
+                                            context.getString(R.string.latest_on_source, res.sourceLabel, formatVersionTag(res.versionName))
                                         } else {
-                                            err ?: "No newer release found."
+                                            err ?: context.getString(R.string.no_newer_release)
                                         }
                                     }
                                 },
@@ -160,7 +161,7 @@ fun DetailScreen(
                         }
                         if (binding != null && !isSelfApp) {
                             DropdownMenuItemMMD(
-                                text = { TextMMD("Unlink installed app") },
+                                text = { TextMMD(stringResource(R.string.menu_unlink_installed)) },
                                 onClick = {
                                     menuOpen = false
                                     Repo.unbind(app.appKey)
@@ -168,7 +169,7 @@ fun DetailScreen(
                             )
                         } else if (binding == null) {
                             DropdownMenuItemMMD(
-                                text = { TextMMD("Link installed app") },
+                                text = { TextMMD(stringResource(R.string.menu_link_installed)) },
                                 onClick = {
                                     menuOpen = false
                                     onLinkInstalledApp(app)
@@ -177,7 +178,7 @@ fun DetailScreen(
                         }
                         if (app.isCustom) {
                             DropdownMenuItemMMD(
-                                text = { TextMMD("Remove custom source") },
+                                text = { TextMMD(stringResource(R.string.menu_remove_custom)) },
                                 onClick = {
                                     menuOpen = false
                                     Repo.removeCustomRepoByAppKey(app.appKey)
@@ -187,7 +188,7 @@ fun DetailScreen(
                         }
                         if (app.forumUrl != null) {
                             DropdownMenuItemMMD(
-                                text = { TextMMD("Open forum topic") },
+                                text = { TextMMD(stringResource(R.string.menu_open_forum)) },
                                 onClick = {
                                     menuOpen = false
                                     Installer.openExternalUrl(context, app.forumUrl!!)
@@ -196,7 +197,7 @@ fun DetailScreen(
                         }
                         if (!app.inkappsUrl.isNullOrBlank()) {
                             DropdownMenuItemMMD(
-                                text = { TextMMD("Open on InkApps web") },
+                                text = { TextMMD(stringResource(R.string.menu_open_inkapps)) },
                                 onClick = {
                                     menuOpen = false
                                     Installer.openExternalUrl(context, app.inkappsUrl)
@@ -205,7 +206,7 @@ fun DetailScreen(
                         }
                         if (!app.homepageUrl.isNullOrBlank()) {
                             DropdownMenuItemMMD(
-                                text = { TextMMD("Open homepage") },
+                                text = { TextMMD(stringResource(R.string.menu_open_homepage)) },
                                 onClick = {
                                     menuOpen = false
                                     Installer.openExternalUrl(context, app.homepageUrl)
@@ -214,12 +215,12 @@ fun DetailScreen(
                         }
                         if (app.apkLink.isNotBlank()) {
                             DropdownMenuItemMMD(
-                                text = { TextMMD("Copy APK URL") },
+                                text = { TextMMD(stringResource(R.string.menu_copy_apk_url)) },
                                 onClick = {
                                     menuOpen = false
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                     cm?.setPrimaryClip(ClipData.newPlainText("APK URL", resolved?.downloadUrl ?: app.apkLink))
-                                    resolveNote = "Copied APK URL to clipboard."
+                                    resolveNote = context.getString(R.string.copied_apk_url)
                                 },
                             )
                         }
@@ -242,7 +243,7 @@ fun DetailScreen(
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextMMD(
-                                text = app.displayCategory + if (app.username.isNotBlank()) " · by @${app.username}" else "",
+                                text = categoryDisplayName(app.category) + if (app.username.isNotBlank()) stringResource(R.string.by_username, app.username) else "",
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -251,21 +252,21 @@ fun DetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 verticalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                if (app.mmdDedicated) PillBadge("MMD")
-                                if (src.isOpenSource) PillBadge("Open Source")
-                                if (app.authorIsDeveloper) PillBadge("Developer")
-                                if (app.isOnInkApps) PillBadge("On InkApps")
-                                if (app.isCurated) PillBadge("Curated")
-                                if (app.isCustom) PillBadge("Custom")
+                                if (app.mmdDedicated) PillBadge(stringResource(R.string.badge_mmd))
+                                if (src.isOpenSource) PillBadge(stringResource(R.string.badge_open_source))
+                                if (app.authorIsDeveloper) PillBadge(stringResource(R.string.badge_developer))
+                                if (app.isOnInkApps) PillBadge(stringResource(R.string.badge_on_inkapps))
+                                if (app.isCurated) PillBadge(stringResource(R.string.badge_curated))
+                                if (app.isCustom) PillBadge(stringResource(R.string.badge_custom))
                             }
                             val showRating = !app.isCustom && (!app.isCurated || app.effectiveRating != null || app.communityCount > 0)
                             if (showRating) {
                                 val avg = app.effectiveRating?.takeIf { it > 0.0 || app.communityCount > 0 }
                                 val stars = avg?.let { formatStars(kotlin.math.round(it).toInt()) }.orEmpty()
                                 val avgText = avg?.let { String.format(Locale.US, "%.1f", it) } ?: "–"
-                                val countLabel = if (app.communityCount == 1) "1 rating" else "${app.communityCount} ratings"
+                                val countLabel = ratingCountLabel(app.communityCount)
                                 TextMMD(
-                                    text = if (avg != null) "$avgText $stars · $countLabel" else "No community ratings yet",
+                                    text = if (avg != null) "$avgText $stars · $countLabel" else stringResource(R.string.no_community_ratings),
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Bold,
                                 )
@@ -317,14 +318,14 @@ fun DetailScreen(
 
                 Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 18.dp)) {
                     TextMMD(
-                        text = "About app",
+                        text = stringResource(R.string.about_app),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
                     if (displayVersion.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
                         TextMMD(
-                            text = "Version: $displayVersion",
+                            text = stringResource(R.string.version_label, displayVersion),
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Bold,
                         )
@@ -333,13 +334,13 @@ fun DetailScreen(
                     when {
                         effectiveDesc.isBlank() && loadingTopic -> {
                             TextMMD(
-                                text = "Loading description from forum.mudita.com…",
+                                text = stringResource(R.string.loading_desc),
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
                         effectiveDesc.isBlank() && topicLoadFailed && app.topicId != null -> {
                             TextMMD(
-                                text = "Could not load description from forum.mudita.com.",
+                                text = stringResource(R.string.could_not_load_desc),
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             Spacer(Modifier.height(8.dp))
@@ -355,12 +356,12 @@ fun DetailScreen(
                                 modifier = Modifier.height(48.dp),
                                 border = BorderStroke(2.dp, Color.Black),
                             ) {
-                                TextMMD("Retry", style = MaterialTheme.typography.labelLarge)
+                                TextMMD(stringResource(R.string.retry), style = MaterialTheme.typography.labelLarge)
                             }
                         }
                         else -> {
                             TextMMD(
-                                text = effectiveDesc.ifBlank { "No description provided." },
+                                text = effectiveDesc.ifBlank { stringResource(R.string.no_desc) },
                                 style = MaterialTheme.typography.bodyMedium,
                                 lineHeight = 25.sp,
                                 maxLines = if (aboutExpanded || !isLong) Int.MAX_VALUE else 5,
@@ -374,7 +375,7 @@ fun DetailScreen(
                                     border = BorderStroke(2.dp, Color.Black),
                                 ) {
                                     TextMMD(
-                                        text = if (aboutExpanded) "Show less ▲" else "Read more ▼",
+                                        text = if (aboutExpanded) stringResource(R.string.show_less) else stringResource(R.string.read_more),
                                         style = MaterialTheme.typography.labelLarge,
                                     )
                                 }
@@ -394,7 +395,7 @@ fun DetailScreen(
                         ) {
                             Column(Modifier.padding(14.dp)) {
                                 TextMMD(
-                                    text = "Known issues",
+                                    text = stringResource(R.string.known_issues),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                 )
@@ -421,13 +422,13 @@ fun DetailScreen(
                     onCheckGitHub = if (src is InstallSource.DirectApk && src.githubRepo != null) {
                         {
                             checkingUpstream = true
-                            resolveNote = "Checking GitHub (${src.githubRepo})…"
+                            resolveNote = context.getString(R.string.checking_github_repo, src.githubRepo)
                             Repo.resolveAppAsync(app, preferUpstreamLatest = true) { res, err ->
                                 checkingUpstream = false
                                 resolveNote = if (res != null) {
-                                    "GitHub latest: ${formatVersionTag(res.versionName)}"
+                                    context.getString(R.string.github_latest, formatVersionTag(res.versionName))
                                 } else {
-                                    err ?: "Could not check GitHub."
+                                    err ?: context.getString(R.string.could_not_check_github)
                                 }
                             }
                         }
@@ -452,14 +453,14 @@ fun DetailScreen(
                         ) {
                             Column(Modifier.weight(1f)) {
                                 TextMMD(
-                                    text = "Reviews",
+                                    text = stringResource(R.string.reviews),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                 )
-                                val avgText = app.effectiveRating?.let { String.format(Locale.US, "%.1f/5", it) } ?: "Unrated"
-                                val postsText = if (app.postsCount > 0) " · ${app.postsCount} posts" else ""
+                                val avgText = app.effectiveRating?.let { String.format(Locale.US, "%.1f/5", it) } ?: stringResource(R.string.unrated)
+                                val postsText = if (app.postsCount > 0) stringResource(R.string.posts_suffix, app.postsCount) else ""
                                 TextMMD(
-                                    text = "$avgText · ${app.communityCount} ratings$postsText",
+                                    text = "$avgText · ${ratingCountLabel(app.communityCount)}$postsText",
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -467,16 +468,16 @@ fun DetailScreen(
                             }
                             Icon(
                                 Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                                contentDescription = "Open reviews",
+                                contentDescription = stringResource(R.string.open_reviews),
                                 tint = Color.Black,
                                 modifier = Modifier.size(24.dp),
                             )
                         }
                         DottedDivider(Modifier.padding(start = 16.dp))
                         val attrLine = if (app.username.isNotBlank()) {
-                            "Community listing by @${app.username} on forum.mudita.com · CC BY-NC-SA 3.0"
+                            stringResource(R.string.attribution_by, app.username)
                         } else {
-                            "Community listing on forum.mudita.com · CC BY-NC-SA 3.0"
+                            stringResource(R.string.attribution)
                         }
                         TextMMD(
                             text = attrLine,
@@ -518,21 +519,23 @@ private fun ActionBlock(
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     border = BorderStroke(2.dp, Color.Black),
                 ) {
-                    TextMMD("Cancel", style = MaterialTheme.typography.labelLarge)
+                    TextMMD(stringResource(R.string.cancel), style = MaterialTheme.typography.labelLarge)
                 }
             }
             return
         }
         is InstallState.Downloading -> {
             val pct = installState.percent
+            val downloadingPrefix = stringResource(R.string.downloading_prefix)
+            val percentText = pct?.let { stringResource(R.string.downloading_percent, it) }.orEmpty()
             val statusLine = buildString {
-                append("Downloading ")
+                append(downloadingPrefix)
                 append(formatBytes(installState.bytesRead))
                 if (installState.totalBytes > 0L) {
                     append(" / ")
                     append(formatBytes(installState.totalBytes))
                 }
-                if (pct != null) append(" ($pct%)")
+                append(percentText)
             }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 TextMMD(statusLine, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
@@ -545,24 +548,24 @@ private fun ActionBlock(
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     border = BorderStroke(2.dp, Color.Black),
                 ) {
-                    TextMMD("Cancel download", style = MaterialTheme.typography.labelLarge)
+                    TextMMD(stringResource(R.string.cancel_download), style = MaterialTheme.typography.labelLarge)
                 }
             }
             return
         }
         is InstallState.Verifying -> {
-            TextMMD("Verifying SHA-256 and permissions…", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+            TextMMD(stringResource(R.string.verifying_sha), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
             return
         }
         is InstallState.Installing -> {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextMMD("Confirm installation on system prompt…", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                TextMMD(stringResource(R.string.confirm_install_prompt), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                 OutlinedButtonMMD(
                     onClick = { Installer.cancelActive() },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     border = BorderStroke(2.dp, Color.Black),
                 ) {
-                    TextMMD("Cancel", style = MaterialTheme.typography.labelLarge)
+                    TextMMD(stringResource(R.string.cancel), style = MaterialTheme.typography.labelLarge)
                 }
             }
             return
@@ -584,7 +587,7 @@ private fun ActionBlock(
                     },
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                 ) {
-                    TextMMD("Try again", style = MaterialTheme.typography.labelLarge)
+                    TextMMD(stringResource(R.string.try_again), style = MaterialTheme.typography.labelLarge)
                 }
             }
             return
@@ -595,14 +598,14 @@ private fun ActionBlock(
     // Idle / Succeeded / Cancelled states
     if (installState is InstallState.Succeeded) {
         TextMMD(
-            text = "Installed ${formatVersionTag(installState.versionName)}",
+            text = stringResource(R.string.installed_version, formatVersionTag(installState.versionName)),
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.Bold,
         )
         Spacer(Modifier.height(6.dp))
     } else if (installState is InstallState.Cancelled) {
         TextMMD(
-            text = "Install cancelled",
+            text = stringResource(R.string.install_cancelled),
             style = MaterialTheme.typography.bodySmall,
         )
         Spacer(Modifier.height(6.dp))
@@ -615,7 +618,7 @@ private fun ActionBlock(
                 modifier = Modifier.fillMaxWidth().height(52.dp),
             ) {
                 TextMMD(
-                    text = "Update to ${formatVersionTag(update.availableVersion)}",
+                    text = stringResource(R.string.update_to, formatVersionTag(update.availableVersion)),
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                 )
@@ -628,7 +631,7 @@ private fun ActionBlock(
                         modifier = Modifier.weight(1f).height(48.dp),
                         border = BorderStroke(2.dp, Color.Black),
                     ) {
-                        TextMMD("Open", style = MaterialTheme.typography.labelLarge)
+                        TextMMD(stringResource(R.string.open), style = MaterialTheme.typography.labelLarge)
                     }
                 }
                 OutlinedButtonMMD(
@@ -636,7 +639,7 @@ private fun ActionBlock(
                     modifier = Modifier.weight(1f).height(48.dp),
                     border = BorderStroke(2.dp, Color.Black),
                 ) {
-                    TextMMD("Ignore", style = MaterialTheme.typography.labelLarge)
+                    TextMMD(stringResource(R.string.ignore), style = MaterialTheme.typography.labelLarge)
                 }
                 if (isSelfApp) {
                     OutlinedButtonMMD(
@@ -644,13 +647,13 @@ private fun ActionBlock(
                         modifier = Modifier.weight(1f).height(48.dp),
                         border = BorderStroke(2.dp, Color.Black),
                     ) {
-                        TextMMD("Uninstall", style = MaterialTheme.typography.labelLarge)
+                        TextMMD(stringResource(R.string.uninstall), style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
             Spacer(Modifier.height(6.dp))
             TextMMD(
-                text = "Installed: ${formatVersionTag(binding.installedVersionName)} · ${linkedByLabel(binding.linkedBy)}",
+                text = stringResource(R.string.installed_linked, formatVersionTag(binding.installedVersionName), linkedByLabel(binding.linkedBy)),
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -661,19 +664,19 @@ private fun ActionBlock(
                     modifier = Modifier.weight(1f).height(50.dp),
                     border = BorderStroke(2.dp, Color.Black),
                 ) {
-                    TextMMD("Check update", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    TextMMD(stringResource(R.string.check_update), style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 }
                 OutlinedButtonMMD(
                     onClick = { Installer.launchUninstall(context, binding.packageName) },
                     modifier = Modifier.weight(1f).height(50.dp),
                     border = BorderStroke(2.dp, Color.Black),
                 ) {
-                    TextMMD("Uninstall", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    TextMMD(stringResource(R.string.uninstall), style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 }
             }
             Spacer(Modifier.height(6.dp))
             TextMMD(
-                text = Repo.selfUpdateStatus ?: "Installed: ${formatVersionTag(binding.installedVersionName)} · Up to date (this app)",
+                text = Repo.selfUpdateStatus ?: stringResource(R.string.installed_up_to_date_self, formatVersionTag(binding.installedVersionName)),
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -683,29 +686,29 @@ private fun ActionBlock(
                     onClick = { Installer.launchApp(context, binding.packageName) },
                     modifier = Modifier.weight(1f).height(50.dp),
                 ) {
-                    TextMMD("Open", style = MaterialTheme.typography.labelLarge)
+                    TextMMD(stringResource(R.string.open), style = MaterialTheme.typography.labelLarge)
                 }
                 OutlinedButtonMMD(
                     onClick = { Installer.launchUninstall(context, binding.packageName) },
                     modifier = Modifier.weight(1f).height(50.dp),
                     border = BorderStroke(2.dp, Color.Black),
                 ) {
-                    TextMMD("Uninstall", style = MaterialTheme.typography.labelLarge)
+                    TextMMD(stringResource(R.string.uninstall), style = MaterialTheme.typography.labelLarge)
                 }
             }
             Spacer(Modifier.height(6.dp))
             TextMMD(
-                text = "Installed: ${formatVersionTag(binding.installedVersionName)} · ${linkedByLabel(binding.linkedBy)}",
+                text = stringResource(R.string.installed_linked, formatVersionTag(binding.installedVersionName), linkedByLabel(binding.linkedBy)),
                 style = MaterialTheme.typography.bodySmall,
             )
         }
         src.installableDirectly -> {
             val verLabel = resolved?.versionName?.ifBlank { null } ?: app.apkVersion
             val buttonLabel = when {
-                checkingUpstream -> "Checking release…"
-                resolved != null -> "Install ${formatVersionTag(resolved.versionName)}".trim()
-                src is InstallSource.DirectApk -> "Install ${formatVersionTag(verLabel)}".trim()
-                else -> "Resolve & Install"
+                checkingUpstream -> stringResource(R.string.checking_release)
+                resolved != null -> stringResource(R.string.install_version, formatVersionTag(resolved.versionName)).trim()
+                src is InstallSource.DirectApk -> stringResource(R.string.install_version, formatVersionTag(verLabel)).trim()
+                else -> stringResource(R.string.resolve_install)
             }
             ButtonMMD(
                 onClick = { Installer.startInstall(context, app, preResolved = resolved) },
@@ -722,14 +725,14 @@ private fun ActionBlock(
                     onClick = { Installer.openInAuroraStore(context, playId) },
                     modifier = Modifier.fillMaxWidth().height(52.dp),
                 ) {
-                    TextMMD("Open in Aurora Store", style = MaterialTheme.typography.labelLarge)
+                    TextMMD(stringResource(R.string.open_in_aurora), style = MaterialTheme.typography.labelLarge)
                 }
             } else {
                 ButtonMMD(
                     onClick = { Installer.openExternalUrl(context, app.apkLink) },
                     modifier = Modifier.fillMaxWidth().height(52.dp),
                 ) {
-                    TextMMD("Open source link", style = MaterialTheme.typography.labelLarge)
+                    TextMMD(stringResource(R.string.open_source_link), style = MaterialTheme.typography.labelLarge)
                 }
             }
             if (app.forumUrl != null) {
@@ -739,7 +742,7 @@ private fun ActionBlock(
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     border = BorderStroke(2.dp, Color.Black),
                 ) {
-                    TextMMD("View forum thread", style = MaterialTheme.typography.labelLarge)
+                    TextMMD(stringResource(R.string.view_forum_thread), style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -814,14 +817,14 @@ private fun InlineScreenshotPager(
             if (loaded != null) {
                 Image(
                     bitmap = loaded,
-                    contentDescription = "Screenshot ${index + 1} of ${urls.size}",
+                    contentDescription = stringResource(R.string.screenshot_of, index + 1, urls.size),
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(6.dp),
                     contentScale = ContentScale.Fit,
                 )
             } else {
-                TextMMD("Loading screenshot…", style = MaterialTheme.typography.bodySmall)
+                TextMMD(stringResource(R.string.loading_screenshot), style = MaterialTheme.typography.bodySmall)
             }
         }
 
@@ -835,7 +838,7 @@ private fun InlineScreenshotPager(
             if (urls.size > 1) {
                 PagerCircleButton(
                     icon = Icons.AutoMirrored.Outlined.ArrowBack,
-                    description = "Previous screenshot",
+                    description = stringResource(R.string.previous_screenshot),
                     enabled = index > 0,
                     onClick = { if (index > 0) onIndexChange(index - 1) },
                 )
@@ -862,7 +865,7 @@ private fun InlineScreenshotPager(
             if (urls.size > 1) {
                 PagerCircleButton(
                     icon = Icons.AutoMirrored.Outlined.ArrowForward,
-                    description = "Next screenshot",
+                    description = stringResource(R.string.next_screenshot),
                     enabled = index < urls.lastIndex,
                     onClick = { if (index < urls.lastIndex) onIndexChange(index + 1) },
                 )
@@ -917,45 +920,41 @@ private fun TransparencyCard(
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextMMD(
-                    text = "Know before you install",
+                    text = stringResource(R.string.know_before),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                 )
 
-                val sourceKind = if (src.isOpenSource) "Open source" else "External / closed"
-                InfoLine("Source", "${src.hostLabel} ($sourceKind)")
+                val sourceKind = if (src.isOpenSource) stringResource(R.string.source_open) else stringResource(R.string.source_external)
+                InfoLine(stringResource(R.string.source), stringResource(R.string.source_host_kind, src.hostLabel, sourceKind))
 
                 if (app.isOnInkApps) {
-                    InfoLine("InkApps store", "Also listed on Mudita's official InkApps store")
+                    InfoLine(stringResource(R.string.inkapps_store), stringResource(R.string.also_on_inkapps))
                 }
 
                 val permLine = when {
-                    permSummary == null -> "Inspected before install"
+                    permSummary == null -> stringResource(R.string.inspected_before)
                     permSummary.isOffline && permSummary.groups.isEmpty() ->
-                        "Offline (no Internet or sensitive permissions)"
+                        stringResource(R.string.offline_no_sensitive)
                     permSummary.isOffline ->
-                        "Offline (no Internet) · ${permSummary.groups.joinToString(", ")}"
+                        stringResource(R.string.offline_with_groups, permSummary.groups.joinToString(", "))
                     permSummary.groups.isEmpty() ->
-                        "No special permissions requested"
+                        stringResource(R.string.no_special_perms)
                     else -> permSummary.groups.joinToString(", ")
                 }
-                InfoLine("Permissions", permLine)
+                InfoLine(stringResource(R.string.permissions), permLine)
 
-                val integrityLine = buildString {
-                    if (sha != null) {
-                        append("SHA-256 ${sha.take(12)}… ")
-                        if (verification?.consistencyStatus == "consistent") {
-                            append("(verified by forum)")
-                        } else {
-                            append("(verified on download)")
-                        }
-                    } else {
-                        append(if (app.isCurated || app.isCustom) "No checksum listed" else "No checksum listed on forum")
-                    }
-                    val checked = formatShortDate(verification?.lastCheckedAt ?: app.lastAccessDate)
-                    if (checked.isNotEmpty()) append(" · checked $checked")
+                val shaPrefix = if (sha != null) sha.take(12) else ""
+                val shaStatus = if (verification?.consistencyStatus == "consistent") {
+                    stringResource(R.string.sha_verified_forum, shaPrefix)
+                } else {
+                    stringResource(R.string.sha_verified_download, shaPrefix)
                 }
-                InfoLine("Integrity", integrityLine)
+                val noChecksum = if (app.isCurated || app.isCustom) stringResource(R.string.no_checksum) else stringResource(R.string.no_checksum_forum)
+                val checked = formatShortDate(verification?.lastCheckedAt ?: app.lastAccessDate)
+                val checkedSuffix = if (checked.isNotEmpty()) stringResource(R.string.checked_on, checked) else ""
+                val integrityLine = if (sha != null) shaStatus + checkedSuffix else noChecksum + checkedSuffix
+                InfoLine(stringResource(R.string.integrity), integrityLine)
 
                 if (onCheckGitHub != null) {
                     Spacer(Modifier.height(2.dp))
@@ -964,7 +963,7 @@ private fun TransparencyCard(
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                         border = BorderStroke(2.dp, Color.Black),
                     ) {
-                        TextMMD("Check GitHub for newer release", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                        TextMMD(stringResource(R.string.check_github_newer), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                     }
                 }
             }

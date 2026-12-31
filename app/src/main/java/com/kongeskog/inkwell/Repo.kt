@@ -107,6 +107,7 @@ object Repo {
     fun init(context: Context) {
         if (::appContext.isInitialized) return
         appContext = context.applicationContext
+        stringContext = appContext
         store = Store(appContext.filesDir)
         ImageCache.init(appContext)
 
@@ -154,11 +155,11 @@ object Repo {
             val resolved = resolvedReleases[cr.appKey]
             val defaultDesc = when (cr.sourceType) {
                 CustomSourceType.GITHUB ->
-                    "Custom GitHub repository (${cr.slug}). Tap Install or Check latest release to pull the latest arm64/universal APK from GitHub Releases."
+                    appString(R.string.custom_desc_github, cr.slug)
                 CustomSourceType.FDROID ->
-                    "Custom F-Droid package (${cr.slug}). Tracks and installs official signed builds directly from f-droid.org."
+                    appString(R.string.custom_desc_fdroid, cr.slug)
                 CustomSourceType.CODEBERG ->
-                    "Custom Codeberg repository (${cr.slug}). Tap Install or Check latest release to pull the latest arm64/universal APK from Codeberg Releases."
+                    appString(R.string.custom_desc_codeberg, cr.slug)
             }
             CatalogApp(
                 appKey = cr.appKey,
@@ -255,7 +256,7 @@ object Repo {
         catalogError = null
         val useIndex = settings.useGitHubIndex && settings.catalogIndexUrl.isNotBlank()
         val indexUrl = settings.catalogIndexUrl.trim().ifBlank { IndexApi.DEFAULT_INDEX_URL }
-        catalogProgress = if (useIndex) "Syncing catalog index…" else "Connecting to forum.mudita.com…"
+        catalogProgress = if (useIndex) appString(R.string.syncing_catalog_index) else appString(R.string.connecting_forum)
         scope.launch {
             try {
                 if (useIndex) {
@@ -290,9 +291,9 @@ object Repo {
                     // gracefully fall back to direct Mudita Forum fetch so users are never stuck.
                     val indexErr = indexResult.exceptionOrNull()
                     if (indexUrl != IndexApi.DEFAULT_INDEX_URL) {
-                        throw indexErr ?: IllegalStateException("Catalog index returned 0 apps")
+                        throw indexErr ?: IllegalStateException(appString(R.string.catalog_index_zero))
                     }
-                    catalogProgress = "Index unavailable; loading forum.mudita.com…"
+                    catalogProgress = appString(R.string.index_unavailable)
                 }
 
                 val fresh = withContext(Dispatchers.IO) {
@@ -316,7 +317,7 @@ object Repo {
             } catch (e: Exception) {
                 offline = e !is HttpError
                 catalogError = e.message?.ifBlank { null }
-                    ?: if (useIndex) "Could not reach catalog index" else "Could not reach forum.mudita.com"
+                    ?: if (useIndex) appString(R.string.could_not_reach_index) else appString(R.string.could_not_reach_forum)
             } finally {
                 catalogLoading = false
                 catalogProgress = ""
@@ -379,10 +380,10 @@ object Repo {
                     if (app.isCustom) rebuildCatalog() else recomputeMatchesAndUpdates()
                     onDone(res, null)
                 } else {
-                    onDone(null, "No compatible APK asset found in latest release.")
+                    onDone(null, appString(R.string.no_compatible_latest))
                 }
             } catch (e: Exception) {
-                onDone(null, e.message ?: "Resolution failed")
+                onDone(null, e.message ?: appString(R.string.resolution_failed))
             }
         }
     }
@@ -432,12 +433,12 @@ object Repo {
     fun checkAllUpdates() {
         if (checkingUpdates) return
         checkingUpdates = true
-        updateCheckStatus = if (settings.useGitHubIndex) "Syncing catalog index…" else "Scanning installed apps…"
+        updateCheckStatus = if (settings.useGitHubIndex) appString(R.string.syncing_catalog_index) else appString(R.string.scanning_installed)
         scope.launch {
             try {
                 val indexUpstreamFresh = refreshIndexForUpdateCheck()
 
-                updateCheckStatus = "Scanning installed apps…"
+                updateCheckStatus = appString(R.string.scanning_installed)
                 val scanned = withContext(Dispatchers.IO) {
                     Installed.scanInstalledUserApps(appContext, store)
                 }
@@ -468,7 +469,7 @@ object Repo {
                 var gitHubShortCircuit: HttpError? = null
 
                 resolvable.forEachIndexed { idx, app ->
-                    updateCheckStatus = "Checking ${idx + 1} / $totalToCheck…"
+                    updateCheckStatus = appString(R.string.checking_progress, idx + 1, totalToCheck)
                     val fromIndex = if (indexUpstreamFresh) {
                         app.usableUpstreamRelease(settings.checkGithubDirectly)
                     } else {
@@ -508,7 +509,7 @@ object Repo {
                 }
 
                 // Also check InkWell itself (prefer fresh index upstreamRelease, else live GitHub).
-                updateCheckStatus = "Checking $totalToCheck / $totalToCheck…"
+                updateCheckStatus = appString(R.string.checking_progress, totalToCheck, totalToCheck)
                 val selfKey = selfCatalogAppKey()
                 val selfFromIndex = if (indexUpstreamFresh) {
                     catalog.firstOrNull { app ->
@@ -546,13 +547,13 @@ object Repo {
                 selfFailure?.let { failures += it }
                 if (selfRes != null && VersionCompare.isNewer(selfRes.versionName, BuildConfig.VERSION_NAME)) {
                     selfUpdateRelease = selfRes
-                    selfUpdateStatus = "Update available: ${formatVersionTag(selfRes.versionName)}"
+                    selfUpdateStatus = appString(R.string.update_available_version, formatVersionTag(selfRes.versionName))
                 } else {
                     selfUpdateRelease = null
                     selfUpdateStatus = if (selfFailure == null) {
-                        "Up to date (${formatVersionTag(BuildConfig.VERSION_NAME)})"
+                        appString(R.string.up_to_date_version, formatVersionTag(BuildConfig.VERSION_NAME))
                     } else {
-                        "Not checked (${formatVersionTag(BuildConfig.VERSION_NAME)})"
+                        appString(R.string.not_checked_version, formatVersionTag(BuildConfig.VERSION_NAME))
                     }
                 }
 
@@ -564,13 +565,13 @@ object Repo {
                     DateFormat.getTimeFormat(appContext).format(it)
                 }
                 updateCheckStatus = when (count) {
-                    0 -> if (failures.isEmpty()) "Up to date" else "Incomplete"
-                    1 -> "1 update"
-                    else -> "$count updates"
+                    0 -> if (failures.isEmpty()) appString(R.string.up_to_date) else appString(R.string.incomplete)
+                    1 -> appString(R.string.one_update)
+                    else -> appString(R.string.n_updates, count)
                 }
             } catch (e: Exception) {
                 updateCheckWarning = null
-                updateCheckStatus = e.message ?: "Update check failed"
+                updateCheckStatus = e.message ?: appString(R.string.update_check_failed)
             } finally {
                 checkingUpdates = false
             }
@@ -709,12 +710,12 @@ object Repo {
     fun addCustomRepo(input: String, onDone: (Result<CustomRepo>) -> Unit) {
         val parsed = Resolver.parseCustomSourceInput(input)
         if (parsed == null) {
-            onDone(Result.failure(IllegalArgumentException("Enter owner/repo, a GitHub/Codeberg/F-Droid URL, or an F-Droid package ID.")))
+            onDone(Result.failure(IllegalArgumentException(appString(R.string.enter_owner_repo))))
             return
         }
         val newRepo = parsed.toCustomRepo(addedAt = System.currentTimeMillis())
         if (customRepos.any { it.appKey == newRepo.appKey }) {
-            onDone(Result.failure(IllegalArgumentException("${newRepo.hostSubtitle} is already added.")))
+            onDone(Result.failure(IllegalArgumentException(appString(R.string.already_added, newRepo.hostSubtitle))))
             return
         }
         scope.launch {
@@ -722,7 +723,7 @@ object Repo {
             if (resolved == null) {
                 onDone(
                     Result.failure(
-                        IllegalStateException("No compatible arm64/universal APK release found on ${newRepo.hostSubtitle}."),
+                        IllegalStateException(appString(R.string.no_compatible_on, newRepo.hostSubtitle)),
                     ),
                 )
                 return@launch
@@ -748,7 +749,7 @@ object Repo {
     ) {
         val parsed = Resolver.parseCustomSourceInput(input)
         if (parsed == null) {
-            onDone(Result.failure(IllegalArgumentException("Enter owner/repo, a GitHub/Codeberg/F-Droid URL, or an F-Droid package ID.")))
+            onDone(Result.failure(IllegalArgumentException(appString(R.string.enter_owner_repo))))
             return
         }
         linkInstalledToParsedSource(installed, parsed, preResolved = null, onDone = onDone)
@@ -775,7 +776,7 @@ object Repo {
                     resolvedReleases = resolvedReleases + (existingCatalogApp.appKey to resolved)
                 }
                 bindManually(existingCatalogApp.appKey, installed)
-                onDone(Result.success("Linked to ${existingCatalogApp.name} (in catalog)"))
+                onDone(Result.success(appString(R.string.linked_to_catalog, existingCatalogApp.name)))
                 return@launch
             }
 
@@ -790,7 +791,7 @@ object Repo {
                 onDone(
                     Result.failure(
                         IllegalStateException(
-                            "No compatible arm64/universal APK release found on ${candidate.hostSubtitle}.",
+                            appString(R.string.no_compatible_on, candidate.hostSubtitle),
                         ),
                     ),
                 )
@@ -810,7 +811,7 @@ object Repo {
             bindManually(finalRepo.appKey, installed)
 
             val suffix = resolved.versionName.takeIf { it.isNotBlank() }?.let { " · ${formatVersionTag(it)}" }.orEmpty()
-            onDone(Result.success("Linked to ${finalRepo.sourceType.label}$suffix"))
+            onDone(Result.success(appString(R.string.linked_to_source, finalRepo.sourceType.label, suffix)))
         }
     }
 
@@ -824,7 +825,7 @@ object Repo {
                 Resolver.resolveFDroid(installed.packageName, store)
             }
             if (resolved == null) {
-                onDone(Result.failure(IllegalStateException("Not found on F-Droid (${installed.packageName}).")))
+                onDone(Result.failure(IllegalStateException(appString(R.string.not_found_fdroid_pkg, installed.packageName))))
                 return@launch
             }
             val parsed = Resolver.ParsedCustomSource(
@@ -976,7 +977,7 @@ object Repo {
     }
 
     fun checkSelfUpdate() {
-        selfUpdateStatus = "Checking GitHub…"
+        selfUpdateStatus = appString(R.string.checking_github)
         selfUpdateRelease = null
         scope.launch {
             val res = withContext(Dispatchers.IO) {
@@ -989,12 +990,12 @@ object Repo {
                 }
             }
             if (res == null) {
-                selfUpdateStatus = "InkWell v${BuildConfig.VERSION_NAME} (no newer GitHub release found)"
+                selfUpdateStatus = appString(R.string.inkwell_no_newer, BuildConfig.VERSION_NAME)
             } else if (VersionCompare.isNewer(res.versionName, BuildConfig.VERSION_NAME)) {
                 selfUpdateRelease = res
-                selfUpdateStatus = "Update available: v${res.versionName}"
+                selfUpdateStatus = appString(R.string.update_available_v, res.versionName)
             } else {
-                selfUpdateStatus = "InkWell v${BuildConfig.VERSION_NAME} is up to date"
+                selfUpdateStatus = appString(R.string.inkwell_up_to_date, BuildConfig.VERSION_NAME)
             }
         }
     }

@@ -32,6 +32,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,8 +50,8 @@ fun ReviewsScreen(
     val topicId = app.topicId
     if (topicId == null) {
         Column(Modifier.fillMaxSize()) {
-            InkAppBar("Reviews", onBack = onBack)
-            CenteredState("Custom repositories do not have forum reviews.", actionLabel = "Go back", onAction = onBack)
+            InkAppBar(stringResource(R.string.reviews), onBack = onBack)
+            CenteredState(stringResource(R.string.no_forum_reviews), actionLabel = stringResource(R.string.go_back), onAction = onBack)
         }
         return
     }
@@ -65,7 +66,7 @@ fun ReviewsScreen(
         error = null
         Repo.loadTopicDetail(topicId, force = force) { res ->
             loading = false
-            res.onFailure { error = it.message ?: "Could not load reviews." }
+            res.onFailure { error = it.message ?: context.getString(R.string.could_not_load_reviews) }
         }
     }
 
@@ -90,7 +91,7 @@ fun ReviewsScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        InkAppBar(title = "Reviews", onBack = onBack)
+        InkAppBar(title = stringResource(R.string.reviews), onBack = onBack)
         SolidDivider(thickness = 2.dp)
 
         // Summary header
@@ -108,16 +109,16 @@ fun ReviewsScreen(
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                 )
-                val avgText = app.effectiveRating?.let { String.format(Locale.US, "%.1f/5", it) } ?: "Unrated"
+                val avgText = app.effectiveRating?.let { String.format(Locale.US, "%.1f/5", it) } ?: stringResource(R.string.unrated)
                 TextMMD(
-                    text = "$avgText · ${app.communityCount} ratings",
+                    text = "$avgText · ${ratingCountLabel(app.communityCount)}",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
             FilterChipMMD(
                 selected = showUpdateLogs,
                 onClick = { showUpdateLogs = !showUpdateLogs },
-                label = { TextMMD("Changelog", fontSize = 13.sp, maxLines = 1) },
+                label = { TextMMD(stringResource(R.string.changelog), fontSize = 13.sp, maxLines = 1) },
             )
         }
         SolidDivider(thickness = 1.dp)
@@ -125,22 +126,22 @@ fun ReviewsScreen(
         when {
             loading && detail == null -> {
                 CenteredState(
-                    text = "Loading forum reviews…",
+                    text = stringResource(R.string.loading_forum_reviews),
                     modifier = Modifier.weight(1f),
                     loading = true,
                 )
             }
             error != null && detail == null -> {
                 CenteredState(
-                    text = "Could not load reviews.\n$error",
+                    text = stringResource(R.string.reviews_load_error, error.orEmpty()),
                     modifier = Modifier.weight(1f),
-                    actionLabel = "Retry",
+                    actionLabel = stringResource(R.string.retry),
                     onAction = { fetch(force = true) },
                 )
             }
             visiblePosts.isEmpty() -> {
                 CenteredState(
-                    text = "No community reviews posted yet.",
+                    text = stringResource(R.string.no_community_reviews),
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -168,7 +169,7 @@ fun ReviewsScreen(
                                     border = BorderStroke(2.dp, Color.Black),
                                 ) {
                                     TextMMD(
-                                        text = if (loadingMore) "Loading latest posts…" else "Load latest posts",
+                                        text = if (loadingMore) stringResource(R.string.loading_latest_posts) else stringResource(R.string.load_latest_posts),
                                         style = MaterialTheme.typography.labelLarge,
                                     )
                                 }
@@ -177,7 +178,7 @@ fun ReviewsScreen(
                     }
                     item(key = "cc_attribution") {
                         TextMMD(
-                            text = "Reviews loaded directly from forum.mudita.com · User posts licensed under CC BY-NC-SA 3.0",
+                            text = stringResource(R.string.cc_attribution),
                             style = MaterialTheme.typography.labelSmall,
                             lineHeight = 18.sp,
                             modifier = Modifier
@@ -214,8 +215,8 @@ private fun ReviewPostItem(post: ReviewPost) {
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Bold,
                 )
-                if (post.isAuthorReview) PillBadge("Author")
-                if (post.isUpdateLog) PillBadge("Update")
+                if (post.isAuthorReview) PillBadge(stringResource(R.string.badge_author))
+                if (post.isUpdateLog) PillBadge(stringResource(R.string.badge_update_log))
             }
             TextMMD(
                 text = formatShortDate(post.createdAt),
@@ -270,7 +271,7 @@ fun ScreenshotViewerScreen(
 
     Column(Modifier.fillMaxSize().background(Color.White)) {
         InkAppBar(
-            title = "Screenshot ${idx + 1} / ${urls.size}",
+            title = stringResource(R.string.screenshot_title, idx + 1, urls.size),
             onBack = onBack,
         )
         SolidDivider(thickness = 2.dp)
@@ -311,12 +312,12 @@ fun ScreenshotViewerScreen(
             if (loaded != null) {
                 Image(
                     bitmap = loaded,
-                    contentDescription = "Screenshot ${idx + 1}",
+                    contentDescription = stringResource(R.string.screenshot_cd, idx + 1),
                     modifier = Modifier.fillMaxSize().padding(6.dp),
                     contentScale = ContentScale.Fit,
                 )
             } else {
-                TextMMD("Loading image…", style = MaterialTheme.typography.bodyMedium)
+                TextMMD(stringResource(R.string.loading_image), style = MaterialTheme.typography.bodyMedium)
             }
         }
 
@@ -333,7 +334,7 @@ fun ScreenshotViewerScreen(
                     modifier = Modifier.weight(1f).height(50.dp),
                     border = BorderStroke(2.dp, Color.Black),
                 ) {
-                    TextMMD("← Previous", style = MaterialTheme.typography.labelLarge)
+                    TextMMD(stringResource(R.string.previous), style = MaterialTheme.typography.labelLarge)
                 }
                 OutlinedButtonMMD(
                     onClick = { if (idx < urls.lastIndex) idx++ },
@@ -341,7 +342,7 @@ fun ScreenshotViewerScreen(
                     modifier = Modifier.weight(1f).height(50.dp),
                     border = BorderStroke(2.dp, Color.Black),
                 ) {
-                    TextMMD("Next →", style = MaterialTheme.typography.labelLarge)
+                    TextMMD(stringResource(R.string.next), style = MaterialTheme.typography.labelLarge)
                 }
             }
         }

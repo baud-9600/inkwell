@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,24 +54,27 @@ fun SettingsScreen(
     var cacheBytes by remember { mutableLongStateOf(Repo.totalCacheBytes()) }
 
     Column(Modifier.fillMaxSize()) {
-        InkAppBar(title = "Settings", onBack = onBack)
+        InkAppBar(title = stringResource(R.string.settings), onBack = onBack)
         SolidDivider(thickness = 2.dp)
 
         ScrollList(Modifier.weight(1f)) {
             item(key = "catalog") {
-                val updatedLabel = Repo.catalogFetchedAt?.let { formatAge(it) } ?: "never"
+                val updatedLabel = Repo.catalogFetchedAt?.let { formatAge(it) } ?: stringResource(R.string.never)
                 val indexApps = Repo.catalog.filter { !it.isCustom }
                 val curatedCount = indexApps.count { it.isCurated }
                 val countSummary = if (curatedCount > 0) {
-                    "${indexApps.size} apps ($curatedCount curated)"
+                    stringResource(R.string.apps_curated, indexApps.size, curatedCount)
                 } else {
-                    "${indexApps.size} apps"
+                    stringResource(R.string.apps_count, indexApps.size)
                 }
-                val srcPrefix = Repo.catalogSourceLabel.ifBlank {
-                    if (settings.useGitHubIndex) "GitHub index" else "Mudita Forum"
+                val srcPrefix = when (Repo.catalogSourceLabel) {
+                    "GitHub index" -> stringResource(R.string.github_index)
+                    "Mudita Forum" -> stringResource(R.string.mudita_forum)
+                    "" -> if (settings.useGitHubIndex) stringResource(R.string.github_index) else stringResource(R.string.mudita_forum)
+                    else -> Repo.catalogSourceLabel
                 }
                 SettingsActionRow(
-                    title = if (Repo.catalogLoading) Repo.catalogProgress.ifBlank { "Refreshing catalog…" } else "Refresh catalog now",
+                    title = if (Repo.catalogLoading) Repo.catalogProgress.ifBlank { stringResource(R.string.refreshing_catalog) } else stringResource(R.string.refresh_catalog_now),
                     subtitle = "$srcPrefix · $countSummary · $updatedLabel",
                     onClick = { Repo.refreshCatalog() },
                 )
@@ -80,15 +84,15 @@ fun SettingsScreen(
             item(key = "catalog_source") {
                 val srcSubtitle = if (settings.useGitHubIndex) {
                     if (settings.catalogIndexUrl.trim() == IndexApi.DEFAULT_INDEX_URL) {
-                        "GitHub mirror (kongeskog/inkwell)"
+                        stringResource(R.string.catalog_source_github_mirror)
                     } else {
-                        "Custom index (${shortIndexHost(settings.catalogIndexUrl)})"
+                        stringResource(R.string.catalog_source_custom, shortIndexHost(settings.catalogIndexUrl))
                     }
                 } else {
-                    "Direct Mudita Forum (forum.mudita.com)"
+                    stringResource(R.string.catalog_source_forum)
                 }
                 SettingsActionRow(
-                    title = "Catalog index source",
+                    title = stringResource(R.string.catalog_index_source),
                     subtitle = srcSubtitle,
                     showChevron = true,
                     onClick = { indexDialogOpen = true },
@@ -98,8 +102,8 @@ fun SettingsScreen(
 
             item(key = "custom_repos") {
                 SettingsActionRow(
-                    title = "Custom sources",
-                    subtitle = "${Repo.customRepos.size} added (GitHub, F-Droid, Codeberg)",
+                    title = stringResource(R.string.custom_sources),
+                    subtitle = stringResource(R.string.custom_sources_subtitle, Repo.customRepos.size),
                     showChevron = true,
                     onClick = onOpenCustomRepos,
                 )
@@ -108,8 +112,8 @@ fun SettingsScreen(
 
             item(key = "github_token") {
                 SettingsActionRow(
-                    title = "GitHub API token (optional)",
-                    subtitle = if (settings.githubToken.isBlank()) "Not set (60 req/hr)" else "Configured (5,000 req/hr)",
+                    title = stringResource(R.string.github_token_title),
+                    subtitle = if (settings.githubToken.isBlank()) stringResource(R.string.token_not_set) else stringResource(R.string.token_configured),
                     showChevron = true,
                     onClick = { tokenDialogOpen = true },
                 )
@@ -118,8 +122,8 @@ fun SettingsScreen(
 
             item(key = "check_github") {
                 SettingsSwitchRow(
-                    title = "Check GitHub directly",
-                    subtitle = "Look for newer releases on GitHub-hosted apps",
+                    title = stringResource(R.string.check_github_directly),
+                    subtitle = stringResource(R.string.check_github_subtitle),
                     checked = settings.checkGithubDirectly,
                     onCheckedChange = { v -> Repo.updateSettings { it.copy(checkGithubDirectly = v) } },
                 )
@@ -128,8 +132,8 @@ fun SettingsScreen(
 
             item(key = "auto_update") {
                 SettingsSwitchRow(
-                    title = "Automatic updates",
-                    subtitle = "Silently update InkWell-installed apps daily (off by default)",
+                    title = stringResource(R.string.auto_updates),
+                    subtitle = stringResource(R.string.auto_updates_subtitle),
                     checked = settings.autoUpdate,
                     onCheckedChange = { v -> Repo.updateSettings { it.copy(autoUpdate = v) } },
                 )
@@ -138,8 +142,8 @@ fun SettingsScreen(
 
             item(key = "delete_apk") {
                 SettingsSwitchRow(
-                    title = "Delete APK after install",
-                    subtitle = "Free cache storage automatically",
+                    title = stringResource(R.string.delete_apk_after),
+                    subtitle = stringResource(R.string.delete_apk_subtitle),
                     checked = settings.deleteApkAfterInstall,
                     onCheckedChange = { v -> Repo.updateSettings { it.copy(deleteApkAfterInstall = v) } },
                 )
@@ -148,8 +152,8 @@ fun SettingsScreen(
 
             item(key = "show_icons") {
                 SettingsSwitchRow(
-                    title = "Show icons in Home",
-                    subtitle = "Turn off for minimal text-only rows",
+                    title = stringResource(R.string.show_icons_home),
+                    subtitle = stringResource(R.string.show_icons_subtitle),
                     checked = settings.showIconsInBrowse,
                     onCheckedChange = { v -> Repo.updateSettings { it.copy(showIconsInBrowse = v) } },
                 )
@@ -158,8 +162,8 @@ fun SettingsScreen(
 
             item(key = "clear_cache") {
                 SettingsActionRow(
-                    title = "Clear cache",
-                    subtitle = "Images, APKs, and ETags (${formatBytes(cacheBytes)})",
+                    title = stringResource(R.string.clear_cache),
+                    subtitle = stringResource(R.string.clear_cache_subtitle, formatBytes(cacheBytes)),
                     onClick = {
                         Repo.clearAllCaches()
                         cacheBytes = Repo.totalCacheBytes()
@@ -177,12 +181,12 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     TextMMD(
-                        text = "Check for InkWell update",
+                        text = stringResource(R.string.check_inkwell_update),
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Bold,
                     )
                     TextMMD(
-                        text = Repo.selfUpdateStatus ?: "Current version: v${BuildConfig.VERSION_NAME}",
+                        text = Repo.selfUpdateStatus ?: stringResource(R.string.current_version, BuildConfig.VERSION_NAME),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     val selfRel = Repo.selfUpdateRelease
@@ -194,7 +198,7 @@ fun SettingsScreen(
                             },
                             modifier = Modifier.fillMaxWidth().height(48.dp),
                         ) {
-                            TextMMD("Install InkWell ${formatVersionTag(selfRel.versionName)}", style = MaterialTheme.typography.labelLarge)
+                            TextMMD(stringResource(R.string.install_inkwell_version, formatVersionTag(selfRel.versionName)), style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -203,8 +207,8 @@ fun SettingsScreen(
 
             item(key = "legal") {
                 SettingsActionRow(
-                    title = "Privacy & terms",
-                    subtitle = "No telemetry · Third-party disclaimer · MIT License",
+                    title = stringResource(R.string.privacy_terms),
+                    subtitle = stringResource(R.string.privacy_terms_subtitle),
                     showChevron = true,
                     onClick = onOpenLegal,
                 )
@@ -219,12 +223,12 @@ fun SettingsScreen(
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             TextMMD(
-                                text = "About InkWell",
+                                text = stringResource(R.string.about_inkwell),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                             )
                             TextMMD(
-                                text = "InkWell v${BuildConfig.VERSION_NAME} · MIT License. Unofficial, account-free community app catalog and updater for Mudita Kompakt. Not affiliated with or endorsed by Mudita Sp. z o.o.",
+                                text = stringResource(R.string.about_inkwell_body, BuildConfig.VERSION_NAME),
                                 style = MaterialTheme.typography.bodySmall,
                                 lineHeight = 20.sp,
                             )
@@ -238,14 +242,14 @@ fun SettingsScreen(
     if (tokenDialogOpen) {
         var draft by remember { mutableStateOf(settings.githubToken) }
         EinkDialog(
-            title = "GitHub API token",
+            title = stringResource(R.string.github_token_dialog_title),
             onDismiss = { tokenDialogOpen = false },
-            primaryLabel = "Save",
+            primaryLabel = stringResource(R.string.save),
             onPrimary = {
                 Repo.updateSettings { it.copy(githubToken = draft.trim()) }
                 tokenDialogOpen = false
             },
-            secondaryLabel = if (settings.githubToken.isNotBlank()) "Clear token" else "Cancel",
+            secondaryLabel = if (settings.githubToken.isNotBlank()) stringResource(R.string.clear_token) else stringResource(R.string.cancel),
             onSecondary = {
                 if (settings.githubToken.isNotBlank()) {
                     Repo.updateSettings { it.copy(githubToken = "") }
@@ -254,7 +258,7 @@ fun SettingsScreen(
             },
         ) {
             TextMMD(
-                text = "Optional personal access token (no scopes needed for public repos). Raises GitHub API limit from 60 to 5,000 req/hr and stays on-device.",
+                text = stringResource(R.string.token_dialog_body),
                 style = MaterialTheme.typography.bodySmall,
                 lineHeight = 20.sp,
             )
@@ -273,18 +277,18 @@ fun SettingsScreen(
         var useIndexDraft by remember { mutableStateOf(settings.useGitHubIndex) }
         var urlDraft by remember { mutableStateOf(settings.catalogIndexUrl) }
         EinkDialog(
-            title = "Catalog index source",
+            title = stringResource(R.string.catalog_index_source),
             onDismiss = { indexDialogOpen = false },
-            primaryLabel = "Save & refresh",
+            primaryLabel = stringResource(R.string.save_refresh),
             onPrimary = {
                 indexDialogOpen = false
                 Repo.setCatalogSource(useIndexDraft, urlDraft)
             },
-            secondaryLabel = "Cancel",
+            secondaryLabel = stringResource(R.string.cancel),
             onSecondary = { indexDialogOpen = false },
         ) {
             TextMMD(
-                text = "Sync from a GitHub-maintained index JSON (daily Mudita Forum mirror plus curated apps), or pull directly from forum.mudita.com.",
+                text = stringResource(R.string.index_dialog_body),
                 style = MaterialTheme.typography.bodySmall,
                 lineHeight = 20.sp,
             )
@@ -297,7 +301,7 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextMMD(
-                    text = "Use GitHub index mirror",
+                    text = stringResource(R.string.use_github_index),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
@@ -321,7 +325,7 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth().height(44.dp),
                         border = BorderStroke(2.dp, Color.Black),
                     ) {
-                        TextMMD("Reset to default index", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                        TextMMD(stringResource(R.string.reset_default_index), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -413,6 +417,7 @@ fun CustomReposScreen(
     onBack: () -> Unit,
     onOpenApp: (CatalogApp) -> Unit,
 ) {
+    val context = LocalContext.current
     var input by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf(false) }
@@ -421,7 +426,7 @@ fun CustomReposScreen(
     val bindings = Repo.bindings
 
     Column(Modifier.fillMaxSize()) {
-        InkAppBar(title = "Custom sources", onBack = onBack)
+        InkAppBar(title = stringResource(R.string.custom_sources), onBack = onBack)
         SolidDivider(thickness = 2.dp)
 
         Column(
@@ -431,7 +436,7 @@ fun CustomReposScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             TextMMD(
-                text = "Add any GitHub repo (owner/repo or URL), F-Droid package (URL or ID), or Codeberg repo to install and track updates alongside community apps.",
+                text = stringResource(R.string.custom_sources_desc),
                 style = MaterialTheme.typography.bodySmall,
                 lineHeight = 20.sp,
             )
@@ -441,7 +446,7 @@ fun CustomReposScreen(
                     input = it
                     message = null
                 },
-                placeholder = { TextMMD("owner/repo, F-Droid ID, or URL") },
+                placeholder = { TextMMD(stringResource(R.string.owner_repo_fdroid_hint)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -449,21 +454,21 @@ fun CustomReposScreen(
                 onClick = {
                     if (adding) return@ButtonMMD
                     adding = true
-                    message = "Adding & checking latest release…"
+                    message = context.getString(R.string.adding_checking)
                     Repo.addCustomRepo(input) { res ->
                         adding = false
                         res.onSuccess { added ->
                             input = ""
-                            message = "Added ${added.hostSubtitle}"
+                            message = context.getString(R.string.added_host, added.hostSubtitle)
                         }.onFailure { err ->
-                            message = err.message ?: "Invalid source"
+                            message = err.message ?: context.getString(R.string.invalid_source)
                         }
                     }
                 },
                 enabled = !adding && input.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().height(48.dp),
             ) {
-                TextMMD(if (adding) "Adding…" else "Add source", style = MaterialTheme.typography.labelLarge)
+                TextMMD(if (adding) stringResource(R.string.adding) else stringResource(R.string.add_source), style = MaterialTheme.typography.labelLarge)
             }
             if (!message.isNullOrBlank()) {
                 TextMMD(message!!, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
@@ -474,7 +479,7 @@ fun CustomReposScreen(
 
         if (repos.isEmpty()) {
             CenteredState(
-                text = "No custom sources added yet.\nYou can also tap any app under Installed → Other sideloaded apps to link it to GitHub or F-Droid.",
+                text = stringResource(R.string.no_custom_sources),
                 modifier = Modifier.weight(1f),
             )
         } else {
@@ -507,14 +512,14 @@ fun CustomReposScreen(
                                 PillBadge(repo.sourceType.label)
                             }
                             TextMMD(
-                                text = repo.hostSubtitle + if (linked) " · Linked" else "",
+                                text = repo.hostSubtitle + if (linked) stringResource(R.string.linked_suffix) else "",
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                         IconButton(onClick = { Repo.removeCustomRepo(repo) }) {
-                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remove", tint = Color.Black)
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.remove), tint = Color.Black)
                         }
                     }
                     DottedDivider(Modifier.padding(start = 16.dp))
@@ -535,11 +540,11 @@ fun LinkInstalledAppScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        InkAppBar(title = "Link installed app", onBack = onBack)
+        InkAppBar(title = stringResource(R.string.link_installed_title), onBack = onBack)
         SolidDivider(thickness = 2.dp)
 
         TextMMD(
-            text = "Pick the installed app that corresponds to \"${app.name}\":",
+            text = stringResource(R.string.pick_installed_app, app.name),
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
         )
@@ -547,9 +552,9 @@ fun LinkInstalledAppScreen(
 
         if (installed.isEmpty()) {
             CenteredState(
-                text = "No sideloaded user apps found on device.",
+                text = stringResource(R.string.no_sideloaded_apps),
                 modifier = Modifier.weight(1f),
-                actionLabel = "Go back",
+                actionLabel = stringResource(R.string.go_back),
                 onAction = onBack,
             )
         } else {
@@ -589,7 +594,7 @@ fun LinkInstalledAppScreen(
                             modifier = Modifier.height(44.dp),
                             border = BorderStroke(2.dp, Color.Black),
                         ) {
-                            TextMMD("Link", fontSize = 14.sp)
+                            TextMMD(stringResource(R.string.link), fontSize = 14.sp)
                         }
                     }
                     DottedDivider(Modifier.padding(start = 16.dp))
@@ -606,38 +611,38 @@ private const val TERMS_URL = "https://github.com/kongeskog/inkwell/blob/main/TE
 fun LegalScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     Column(Modifier.fillMaxSize()) {
-        InkAppBar(title = "Privacy & terms", onBack = onBack)
+        InkAppBar(title = stringResource(R.string.privacy_terms), onBack = onBack)
         SolidDivider(thickness = 2.dp)
 
         ScrollList(Modifier.weight(1f)) {
             item(key = "unofficial") {
                 LegalSection(
-                    title = "Unofficial & independent",
-                    body = "InkWell is an independent open-source project by Konge Skog (MIT License). It is not affiliated with, endorsed by, or sponsored by Mudita Sp. z o.o., GitHub, F-Droid, Codeberg, or any listed app developer.",
+                    title = stringResource(R.string.legal_unofficial_title),
+                    body = stringResource(R.string.legal_unofficial_body),
                 )
                 DottedDivider(Modifier.padding(start = 16.dp))
             }
 
             item(key = "privacy") {
                 LegalSection(
-                    title = "Privacy policy",
-                    body = "InkWell collects no personal data, has no accounts, no analytics, no ads, and no developer server. Preferences, caches, installed-app SHA-256 hashes, and any optional GitHub token stay strictly on-device (cloud backup is disabled). Clear app storage or uninstall to delete all local data.\n\nWhen browsing or downloading, your device connects directly to public third-party hosts (GitHub, Mudita Forum, F-Droid, Codeberg, or upstream APK URLs) under their own privacy policies. Your optional GitHub token is sent only to api.github.com and stripped on cross-host redirects.",
+                    title = stringResource(R.string.legal_privacy_title),
+                    body = stringResource(R.string.legal_privacy_body),
                 )
                 DottedDivider(Modifier.padding(start = 16.dp))
             }
 
             item(key = "terms") {
                 LegalSection(
-                    title = "Third-party apps & disclaimer",
-                    body = "InkWell is a catalog and installer client only—it does not host, audit, sign, or endorse third-party APKs. SHA-256 checks and permission previews are informational aids, not security guarantees. Installing apps or enabling Automatic updates (off by default) is at your own risk.\n\nInkWell and its catalog are provided \"AS IS\", without warranty of any kind, and the author is not liable for damages, data loss, or device issues from using InkWell or third-party software.",
+                    title = stringResource(R.string.legal_terms_title),
+                    body = stringResource(R.string.legal_terms_body),
                 )
                 DottedDivider(Modifier.padding(start = 16.dp))
             }
 
             item(key = "removal") {
                 LegalSection(
-                    title = "Attribution, removal & full docs",
-                    body = "The GitHub catalog index stores only factual directory metadata and public links—forum descriptions, known issues, reviews, icons, screenshots, and binaries are loaded directly on-device from their original hosts. Community forum posts belong to their respective authors (CC BY-NC-SA 3.0 on forum.mudita.com). Authors or rights holders can request listing updates or removal anytime via GitHub Issues (kongeskog/inkwell).",
+                    title = stringResource(R.string.legal_removal_title),
+                    body = stringResource(R.string.legal_removal_body),
                 )
                 Column(
                     modifier = Modifier
@@ -650,14 +655,14 @@ fun LegalScreen(onBack: () -> Unit) {
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                         border = BorderStroke(2.dp, Color.Black),
                     ) {
-                        TextMMD("Open full Privacy Policy", style = MaterialTheme.typography.labelLarge)
+                        TextMMD(stringResource(R.string.open_privacy), style = MaterialTheme.typography.labelLarge)
                     }
                     OutlinedButtonMMD(
                         onClick = { Installer.openExternalUrl(context, TERMS_URL) },
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                         border = BorderStroke(2.dp, Color.Black),
                     ) {
-                        TextMMD("Open full Terms of Use", style = MaterialTheme.typography.labelLarge)
+                        TextMMD(stringResource(R.string.open_terms), style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }

@@ -382,7 +382,7 @@ object Installed {
                         appKey = app.appKey,
                         packageName = binding.packageName,
                         installedVersion = instVer,
-                        availableVersion = catVer.ifBlank { "Updated APK" },
+                        availableVersion = catVer.ifBlank { appStringOr(R.string.updated_apk, "Updated APK") },
                         sourceLabel = if (app.isCurated) "Index" else "Forum",
                         resolved = null,
                     )
@@ -411,23 +411,23 @@ object Installed {
         val groups = LinkedHashSet<String>()
         for (p in unique) {
             when {
-                p == "android.permission.INTERNET" -> groups += "Internet"
-                p == "android.permission.CAMERA" -> groups += "Camera"
-                p.contains("LOCATION") -> groups += "Location"
-                p == "android.permission.RECORD_AUDIO" -> groups += "Microphone"
-                p.contains("CONTACTS") -> groups += "Contacts"
-                p.contains("CALENDAR") -> groups += "Calendar"
-                p.contains("BLUETOOTH") -> groups += "Bluetooth"
+                p == "android.permission.INTERNET" -> groups += appStringOr(R.string.perm_internet, "Internet")
+                p == "android.permission.CAMERA" -> groups += appStringOr(R.string.perm_camera, "Camera")
+                p.contains("LOCATION") -> groups += appStringOr(R.string.perm_location, "Location")
+                p == "android.permission.RECORD_AUDIO" -> groups += appStringOr(R.string.perm_microphone, "Microphone")
+                p.contains("CONTACTS") -> groups += appStringOr(R.string.perm_contacts, "Contacts")
+                p.contains("CALENDAR") -> groups += appStringOr(R.string.perm_calendar, "Calendar")
+                p.contains("BLUETOOTH") -> groups += appStringOr(R.string.perm_bluetooth, "Bluetooth")
                 p.contains("STORAGE") || p.contains("READ_MEDIA_") || p.contains("MANAGE_EXTERNAL_STORAGE") ->
-                    groups += "Storage"
+                    groups += appStringOr(R.string.perm_storage, "Storage")
                 p.contains("SMS") || p.contains("MMS") || p.contains("CALL_PHONE") || p.contains("READ_PHONE") ->
-                    groups += "Phone / SMS"
-                p == "android.permission.REQUEST_INSTALL_PACKAGES" -> groups += "Install apps"
-                p == "android.permission.QUERY_ALL_PACKAGES" -> groups += "List apps"
-                p == "android.permission.SYSTEM_ALERT_WINDOW" -> groups += "Overlay"
-                p == "android.permission.NFC" -> groups += "NFC"
+                    groups += appStringOr(R.string.perm_phone_sms, "Phone / SMS")
+                p == "android.permission.REQUEST_INSTALL_PACKAGES" -> groups += appStringOr(R.string.perm_install_apps, "Install apps")
+                p == "android.permission.QUERY_ALL_PACKAGES" -> groups += appStringOr(R.string.perm_list_apps, "List apps")
+                p == "android.permission.SYSTEM_ALERT_WINDOW" -> groups += appStringOr(R.string.perm_overlay, "Overlay")
+                p == "android.permission.NFC" -> groups += appStringOr(R.string.perm_nfc, "NFC")
                 p == "android.permission.BODY_SENSORS" || p == "android.permission.ACTIVITY_RECOGNITION" ->
-                    groups += "Sensors"
+                    groups += appStringOr(R.string.perm_sensors, "Sensors")
             }
         }
         return PermissionSummary(

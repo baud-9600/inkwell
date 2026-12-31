@@ -1,5 +1,6 @@
 package com.kongeskog.inkwell
 
+import androidx.annotation.StringRes
 import java.net.URI
 
 /** Deterministic classification of an app's download/source URL. */
@@ -146,9 +147,6 @@ data class CatalogApp(
 
     val effectiveRating: Double?
         get() = communityAverage ?: communityPlainAverage ?: authorRating?.toDouble()
-
-    val displayCategory: String
-        get() = CategoryMeta.displayName(category)
 
     val isOnInkApps: Boolean
         get() = !inkappsUrl.isNullOrBlank()
@@ -314,18 +312,18 @@ data class AppSettings(
     val catalogIndexUrl: String = IndexApi.DEFAULT_INDEX_URL,
 )
 
-enum class SortOption(val label: String) {
-    RECENTLY_UPDATED("Recently updated"),
-    TOP_RATED("Top rated"),
-    MOST_RATED("Most rated"),
-    MOST_VIEWED("Most viewed"),
-    NAME_AZ("A–Z"),
+enum class SortOption(@StringRes val labelRes: Int) {
+    RECENTLY_UPDATED(R.string.sort_recently_updated),
+    TOP_RATED(R.string.sort_top_rated),
+    MOST_RATED(R.string.sort_most_rated),
+    MOST_VIEWED(R.string.sort_most_viewed),
+    NAME_AZ(R.string.sort_name_az),
 }
 
-enum class InkAppsFilter(val label: String) {
-    ALL("All"),
-    ONLY_INKAPPS("On InkApps"),
-    NOT_INKAPPS("Not on InkApps"),
+enum class InkAppsFilter {
+    ALL,
+    ONLY_INKAPPS,
+    NOT_INKAPPS,
 }
 
 data class BrowseFilter(
@@ -359,21 +357,4 @@ object CategoryMeta {
         "custom",
     )
 
-    fun displayName(raw: String): String = when (raw.trim().lowercase()) {
-        "utilities" -> "Utilities"
-        "communication" -> "Communication"
-        "productivity" -> "Productivity"
-        "music" -> "Music"
-        "navigation" -> "Navigation"
-        "health" -> "Health"
-        "news" -> "News"
-        "weather" -> "Weather"
-        "education" -> "Education"
-        "entertainment" -> "Entertainment"
-        "finance" -> "Finance"
-        "tools" -> "Tools"
-        "other", "" -> "Other"
-        "custom" -> "Custom"
-        else -> raw.trim().replaceFirstChar { it.uppercase() }
-    }
 }

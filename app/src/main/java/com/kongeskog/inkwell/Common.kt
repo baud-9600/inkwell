@@ -1,5 +1,9 @@
 package com.kongeskog.inkwell
 
+import android.content.Context
+import androidx.annotation.StringRes
+import androidx.compose.ui.res.stringResource
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -61,6 +65,15 @@ import com.mudita.mmd.components.text.TextMMD
 import com.mudita.mmd.components.top_app_bar.TopAppBarMMD
 import java.util.Locale
 
+internal var stringContext: Context? = null
+
+internal fun appString(@StringRes id: Int, vararg args: Any): String =
+    stringContext?.getString(id, *args) ?: ""
+
+internal fun appStringOr(@StringRes id: Int, fallback: String, vararg args: Any): String =
+    stringContext?.getString(id, *args)
+        ?: if (args.isEmpty()) fallback else String.format(Locale.getDefault(), fallback, *args)
+
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun InkAppBar(
@@ -81,7 +94,7 @@ fun InkAppBar(
         navigationIcon = {
             if (onBack != null) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = Color.Black)
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.back), tint = Color.Black)
                 }
             }
         },
@@ -270,18 +283,18 @@ fun InstallerDialogs() {
     when (val s = Installer.state) {
         is InstallState.NeedsInstallPermission -> {
             EinkDialog(
-                title = "Allow app installs",
+                title = stringResource(R.string.dialog_allow_installs_title),
                 onDismiss = { Installer.dismissDialog() },
-                primaryLabel = "Open settings",
+                primaryLabel = stringResource(R.string.dialog_open_settings),
                 onPrimary = {
                     Installer.dismissDialog()
                     Installer.openUnknownSourcesSettings(context)
                 },
-                secondaryLabel = "Cancel",
+                secondaryLabel = stringResource(R.string.cancel),
                 onSecondary = { Installer.dismissDialog() },
             ) {
                 TextMMD(
-                    text = "Android needs permission for InkWell to install downloaded APKs. Enable \"Allow from this source\", then return and tap Install.",
+                    text = stringResource(R.string.dialog_allow_installs_body),
                     style = MaterialTheme.typography.bodyMedium,
                     lineHeight = 24.sp,
                 )
@@ -289,26 +302,26 @@ fun InstallerDialogs() {
         }
         is InstallState.ChecksumMismatch -> {
             EinkDialog(
-                title = "SHA-256 mismatch",
+                title = stringResource(R.string.dialog_sha_title),
                 onDismiss = { Installer.dismissDialog() },
-                primaryLabel = "Cancel install",
+                primaryLabel = stringResource(R.string.dialog_cancel_install),
                 onPrimary = { Installer.dismissDialog() },
-                secondaryLabel = "Install anyway",
+                secondaryLabel = stringResource(R.string.dialog_install_anyway),
                 onSecondary = { Installer.proceedAfterChecksumMismatch(context) },
             ) {
                 TextMMD(
-                    text = "The downloaded APK does not match the checksum listed on the forum. This can happen if a developer updated a /latest/download/ link before the forum re-checked it — or if the file was modified.",
+                    text = stringResource(R.string.dialog_sha_body),
                     style = MaterialTheme.typography.bodyMedium,
                     lineHeight = 24.sp,
                 )
                 Spacer(Modifier.height(10.dp))
                 TextMMD(
-                    text = "Expected: ${s.expectedSha256.take(16)}…",
+                    text = stringResource(R.string.dialog_expected, s.expectedSha256.take(16)),
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Bold,
                 )
                 TextMMD(
-                    text = "Actual:   ${s.actualSha256.take(16)}…",
+                    text = stringResource(R.string.dialog_actual, s.actualSha256.take(16)),
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Bold,
                 )
@@ -316,15 +329,15 @@ fun InstallerDialogs() {
         }
         is InstallState.SignatureConflict -> {
             EinkDialog(
-                title = "Signature mismatch",
+                title = stringResource(R.string.dialog_sig_title),
                 onDismiss = { Installer.dismissDialog() },
-                primaryLabel = if (s.existingPackageName.isNotBlank()) "Uninstall existing" else "Close",
+                primaryLabel = if (s.existingPackageName.isNotBlank()) stringResource(R.string.dialog_uninstall_existing) else stringResource(R.string.close),
                 onPrimary = {
                     val pkg = s.existingPackageName
                     Installer.dismissDialog()
                     if (pkg.isNotBlank()) Installer.launchUninstall(context, pkg)
                 },
-                secondaryLabel = if (s.existingPackageName.isNotBlank()) "Cancel" else null,
+                secondaryLabel = if (s.existingPackageName.isNotBlank()) stringResource(R.string.cancel) else null,
                 onSecondary = { Installer.dismissDialog() },
             ) {
                 TextMMD(
@@ -335,7 +348,7 @@ fun InstallerDialogs() {
                 if (s.existingPackageName.isNotBlank()) {
                     Spacer(Modifier.height(8.dp))
                     TextMMD(
-                        text = "Package: ${s.existingPackageName}",
+                        text = stringResource(R.string.dialog_package, s.existingPackageName),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -386,6 +399,25 @@ fun CenteredState(
     }
 }
 
+@Composable
+fun categoryDisplayName(raw: String): String = when (raw.trim().lowercase()) {
+    "utilities" -> stringResource(R.string.category_utilities)
+    "communication" -> stringResource(R.string.category_communication)
+    "productivity" -> stringResource(R.string.category_productivity)
+    "music" -> stringResource(R.string.category_music)
+    "navigation" -> stringResource(R.string.category_navigation)
+    "health" -> stringResource(R.string.category_health)
+    "news" -> stringResource(R.string.category_news)
+    "weather" -> stringResource(R.string.category_weather)
+    "education" -> stringResource(R.string.category_education)
+    "entertainment" -> stringResource(R.string.category_entertainment)
+    "finance" -> stringResource(R.string.category_finance)
+    "tools" -> stringResource(R.string.category_tools)
+    "other", "" -> stringResource(R.string.category_other)
+    "custom" -> stringResource(R.string.category_custom)
+    else -> raw.trim().replaceFirstChar { it.uppercase() }
+}
+
 fun categoryIcon(categoryKey: String): ImageVector = when (categoryKey.lowercase()) {
     "utilities" -> Icons.Outlined.Build
     "communication" -> Icons.Outlined.ChatBubbleOutline
@@ -412,13 +444,14 @@ fun formatBytes(bytes: Long): String {
     }
 }
 
+@Composable
 fun formatAge(epochMs: Long): String {
     val mins = ((System.currentTimeMillis() - epochMs) / 60_000L).coerceAtLeast(0L)
     return when {
-        mins < 1L -> "just now"
-        mins < 60L -> "${mins}m ago"
-        mins < 1440L -> "${mins / 60L}h ago"
-        else -> "${mins / 1440L}d ago"
+        mins < 1L -> stringResource(R.string.format_age_just_now)
+        mins < 60L -> stringResource(R.string.format_age_minutes, mins.toInt())
+        mins < 1440L -> stringResource(R.string.format_age_hours, (mins / 60L).toInt())
+        else -> stringResource(R.string.format_age_days, (mins / 1440L).toInt())
     }
 }
 
@@ -432,8 +465,13 @@ fun formatStars(rating: Int): String {
     return "★".repeat(clamped) + "☆".repeat(5 - clamped)
 }
 
+@Composable
+fun ratingCountLabel(count: Int): String =
+    if (count == 1) stringResource(R.string.rating_one) else stringResource(R.string.rating_many, count)
+
+@Composable
 fun formatRatingSummary(avg: Double?, count: Int): String {
-    if (avg == null || (avg <= 0.0 && count == 0)) return if (count > 0) "$count ratings" else "Unrated"
+    if (avg == null || (avg <= 0.0 && count == 0)) return if (count > 0) ratingCountLabel(count) else stringResource(R.string.unrated)
     val formatted = String.format(Locale.US, "%.1f", avg)
     return if (count > 0) "$formatted★ ($count)" else "$formatted★"
 }
@@ -444,14 +482,15 @@ fun formatVersionTag(version: String): String {
     return if (v.startsWith("v", ignoreCase = true)) v else "v$v"
 }
 
+@Composable
 fun linkedByLabel(linkedBy: String): String = when (linkedBy) {
-    "self" -> "This app"
-    "sha256" -> "Matched by SHA-256"
-    "install" -> "Installed via InkWell"
-    "fdroid_id" -> "Matched by F-Droid ID"
-    "play_id", "package_id" -> "Matched by package ID"
-    "repo_slug" -> "Matched by repo"
-    "label" -> "Matched by name"
-    "manual" -> "Linked manually"
-    else -> "Installed"
+    "self" -> stringResource(R.string.linked_by_self)
+    "sha256" -> stringResource(R.string.linked_by_sha256)
+    "install" -> stringResource(R.string.linked_by_install)
+    "fdroid_id" -> stringResource(R.string.linked_by_fdroid)
+    "play_id", "package_id" -> stringResource(R.string.linked_by_package)
+    "repo_slug" -> stringResource(R.string.linked_by_repo)
+    "label" -> stringResource(R.string.linked_by_label)
+    "manual" -> stringResource(R.string.linked_by_manual)
+    else -> stringResource(R.string.linked_by_installed)
 }

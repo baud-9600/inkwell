@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mudita.mmd.ThemeMMD
@@ -180,8 +181,8 @@ private fun InkWellApp() {
                         InkAppBar(
                             title = when (selectedTab) {
                                 0 -> "InkWell"
-                                1 -> "Categories"
-                                else -> "Installed"
+                                1 -> stringResource(R.string.nav_categories)
+                                else -> stringResource(R.string.nav_installed)
                             },
                             actions = {
                                 if (selectedTab == 0) {
@@ -198,14 +199,14 @@ private fun InkWellApp() {
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Search,
-                                        contentDescription = "Search",
+                                        contentDescription = stringResource(R.string.search),
                                         tint = Color.Black,
                                     )
                                 }
                                 IconButton(onClick = { backStack.add(Route.Settings) }) {
                                     Icon(
                                         imageVector = Icons.Outlined.Settings,
-                                        contentDescription = "Settings",
+                                        contentDescription = stringResource(R.string.settings),
                                         tint = Color.Black,
                                     )
                                 }
@@ -245,7 +246,7 @@ private fun InkWellApp() {
                                 },
                                 label = {
                                     TextMMD(
-                                        text = "Home",
+                                        text = stringResource(R.string.nav_home),
                                         fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal,
                                         maxLines = 1,
                                     )
@@ -263,7 +264,7 @@ private fun InkWellApp() {
                                 },
                                 label = {
                                     TextMMD(
-                                        text = "Categories",
+                                        text = stringResource(R.string.nav_categories),
                                         fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal,
                                         maxLines = 1,
                                     )
@@ -281,7 +282,7 @@ private fun InkWellApp() {
                                 },
                                 label = {
                                     TextMMD(
-                                        text = if (totalUpdates > 0) "Installed ($totalUpdates)" else "Installed",
+                                        text = if (totalUpdates > 0) stringResource(R.string.nav_installed_count, totalUpdates) else stringResource(R.string.nav_installed),
                                         fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Normal,
                                         maxLines = 1,
                                     )
