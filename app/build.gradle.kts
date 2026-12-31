@@ -15,8 +15,8 @@ android {
         applicationId = "com.kongeskog.inkwell"
         minSdk = 31
         targetSdk = 31 // Mudita Kompakt runs Android 12
-        versionCode = 6
-        versionName = "1.2.0"
+        versionCode = 7
+        versionName = "1.2.1"
     }
 
     // Release signing stays out of the repo; read from gitignored keystore.properties, falling back to debug key.
